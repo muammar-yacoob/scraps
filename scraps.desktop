@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Name=Scraps
+GenericName=Clipboard History
+Comment=Keep what you copy, and pick it back out
+Exec=scraps-show
+Icon=dev.spark.scraps
+Terminal=false
+Categories=Utility;
+Keywords=clipboard;history;paste;copy;
+StartupWMClass=dev.spark.scraps

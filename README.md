@@ -1,11 +1,11 @@
-# winclip
+# Scraps
 
-A small Windows-style clipboard history for GNOME on Wayland. One Python file,
-no daemon framework, no extension, no tray icon. Press <kbd>Super</kbd>+<kbd>V</kbd>,
-pick something, paste it.
+Clipboard history for GNOME on Wayland: it keeps what you copy, and lets you
+pick it back out. One Python file, no daemon framework, no extension, no tray
+icon. Press <kbd>Super</kbd>+<kbd>V</kbd>, pick something, paste it.
 
 <p align="center">
-  <img src="docs/screenshot.png" alt="The winclip panel showing pinned and recent clipboard entries" width="370">
+  <img src="docs/screenshot.png" alt="The Scraps panel showing pinned and recent clipboard entries" width="370">
 </p>
 
 ## Why this exists
@@ -23,7 +23,7 @@ surface may read the selection. The usual workaround is a GNOME Shell
 extension, but new extensions cannot be loaded without logging out
 (`ReloadExtension` has been deprecated and errors out since GNOME 48).
 
-winclip takes a different route. Mutter mirrors the clipboard onto Xwayland,
+Scraps takes a different route. Mutter mirrors the clipboard onto Xwayland,
 where a background client *can* read it without focus **and** receives change
 events. So the watcher opens the X11 display and listens to
 `Gdk.Clipboard::changed`. No polling, no extension, no logout.
@@ -39,7 +39,7 @@ events. So the watcher opens the X11 display and listens to
 - Keeps the last 20 unpinned entries, plus every pinned one
 - Opens in about 20ms
 - Skips clipboard offers tagged by password managers
-- History is yours alone: `~/.local/share/winclip`, mode `700`
+- History is yours alone: `~/.local/share/scraps`, mode `700`
 
 <p align="center">
   <img src="docs/clear-confirm.png" alt="The inline clear confirmation" width="370">
@@ -48,12 +48,12 @@ events. So the watcher opens the X11 display and listens to
 ## Install
 
 ```bash
-git clone https://github.com/muammar-yacoob/winclip.git
-cd winclip
+git clone https://github.com/muammar-yacoob/scraps.git
+cd scraps
 ./install.sh
 ```
 
-This installs `~/.local/bin/winclip`, enables a user service for the watcher,
+This installs `~/.local/bin/scraps`, enables a user service for the watcher,
 and binds <kbd>Super</kbd>+<kbd>V</kbd>. History starts from the next thing you copy.
 
 To also bind <kbd>Super</kbd>+<kbd>S</kbd> to GNOME's built-in screenshot UI — a
@@ -61,7 +61,7 @@ decent Snipping Tool stand-in, and its screenshots land in your clipboard
 history:
 
 ```bash
-WINCLIP_BIND_SCREENSHOT=1 ./install.sh
+SCRAPS_BIND_SCREENSHOT=1 ./install.sh
 ```
 
 ## Keys
@@ -98,7 +98,7 @@ than guessed:
 | ~40ms of D-Bus connect and auth per `gdbus` call | Toggle with `SIGUSR1`, which a shell sends as a builtin — the trigger is now ~6ms, near the floor for starting `sh` at all |
 | ~40ms rebuilding every row on each open | Skip the rebuild unless the history file changed, and cache decoded thumbnails |
 
-If the daemon is not running, `winclip-show` falls back to a standalone panel,
+If the daemon is not running, `scraps-show` falls back to a standalone panel,
 which is slow to appear but still works.
 
 The daemon runs under `GDK_BACKEND=x11` for the clipboard reason above. GDK
@@ -107,13 +107,13 @@ binds to one backend per process, so the panel is an Xwayland window too; with
 
 ## Pasting
 
-Double-click an entry, or press <kbd>Enter</kbd>, and winclip copies it,
+Double-click an entry, or press <kbd>Enter</kbd>, and scraps copies it,
 closes, and taps <kbd>Ctrl</kbd>+<kbd>V</kbd> at whatever had focus before.
 
 The keystroke goes through XTEST, which Mutter forwards from Xwayland into the
 compositor, so it reaches Wayland windows too — no `ydotool` and no
 `/dev/uinput` grant. `libXtst` is already present on any X-capable system and
-winclip calls it through `ctypes`.
+scraps calls it through `ctypes`.
 
 **The one-time prompt.** GNOME starts Xwayland with `-enable-ei-portal`, so the
 first paste in a login session raises a Remote Desktop portal prompt. Allow it
@@ -122,7 +122,7 @@ so it asks again after you log back in. To skip pasting entirely and keep
 clipboard-only behaviour:
 
 ```bash
-systemctl --user edit winclip.service   # add: Environment=WINCLIP_NO_PASTE=1
+systemctl --user edit scraps.service   # add: Environment=SCRAPS_NO_PASTE=1
 ```
 
 Pasting also needs the target to use <kbd>Ctrl</kbd>+<kbd>V</kbd>; terminals
@@ -149,13 +149,13 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 wl-clipboard
 
 | Part | Role |
 | --- | --- |
-| `winclip` | Panel, watcher and store in one file |
-| `winclip-show` | The fast trigger bound to the shortcut |
-| `winclip daemon` | Watcher plus resident panel, run by the user service |
-| `~/.local/share/winclip/history.json` | The history |
-| `~/.local/share/winclip/img/` | Clipboard images, as PNGs |
+| `scraps` | Panel, watcher and store in one file |
+| `scraps-show` | The fast trigger bound to the shortcut |
+| `scraps daemon` | Watcher plus resident panel, run by the user service |
+| `~/.local/share/scraps/history.json` | The history |
+| `~/.local/share/scraps/img/` | Clipboard images, as PNGs |
 
-Also available: `winclip capture text|image` (reads stdin) and `winclip clear`
+Also available: `scraps capture text|image` (reads stdin) and `scraps clear`
 (drops everything unpinned).
 
 ## Licence

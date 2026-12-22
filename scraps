@@ -1,11 +1,11 @@
 #!/usr/bin/env python3
-"""winclip - a small Windows-style clipboard history for GNOME/Wayland.
+"""scraps - a small Windows-style clipboard history for GNOME/Wayland.
 
 Subcommands:
-  winclip                 show the panel (standalone if no daemon is running)
-  winclip daemon          clipboard watcher + resident panel (the systemd unit)
-  winclip capture KIND    append stdin to history
-  winclip clear           drop everything that is not pinned
+  scraps                 show the panel (standalone if no daemon is running)
+  scraps daemon          clipboard watcher + resident panel (the systemd unit)
+  scraps capture KIND    append stdin to history
+  scraps clear           drop everything that is not pinned
 """
 
 import atexit
@@ -20,17 +20,17 @@ import subprocess
 import sys
 import time
 
-DATA = pathlib.Path.home() / ".local/share/winclip"
+DATA = pathlib.Path.home() / ".local/share/scraps"
 IMG = DATA / "img"
 HIST = DATA / "history.json"
 LOCK = DATA / "lock"
 RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
-PIDFILE = RUNTIME / "winclip.pid"
+PIDFILE = RUNTIME / "scraps.pid"
 
 MAX_UNPINNED = 20
 MAX_TEXT_BYTES = 128 * 1024
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
-APP_ID = "dev.spark.winclip"
+APP_ID = "dev.spark.scraps"
 # Long enough for the panel to unmap and the previous window to take focus.
 PASTE_DELAY_MS = 130
 KEYSYM_CONTROL_L = 0xFFE3
@@ -163,13 +163,13 @@ def cmd_clear():
 
 CSS = """
 /* A deliberate near-black palette, so the panel reads the same on any theme. */
-window.wc-window { background: #0b0b0d; color: #ededf0; }
-.wc-root { padding: 12px; }
+window.sc-window { background: #0b0b0d; color: #ededf0; }
+.sc-root { padding: 12px; }
 
-.wc-brand { min-width: 22px; min-height: 22px; color: #6f9bff; }
-.wc-title { font-weight: 700; font-size: 1.02rem; letter-spacing: 0.01em; }
-.wc-count { font-size: 0.78rem; opacity: 0.42; }
-.wc-section {
+.sc-brand { min-width: 22px; min-height: 22px; color: #6f9bff; }
+.sc-title { font-weight: 700; font-size: 1.02rem; letter-spacing: 0.01em; }
+.sc-count { font-size: 0.78rem; opacity: 0.42; }
+.sc-section {
   font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em;
   text-transform: uppercase; opacity: 0.38; margin: 10px 2px 5px 2px;
 }
@@ -184,7 +184,7 @@ button.flat { color: #b9b9c2; border-radius: 8px; }
 button.flat:hover { background: rgba(255, 255, 255, 0.07); color: #ededf0; }
 
 row { background: none; }
-.wc-card {
+.sc-card {
   background: #141418;
   border: 1px solid rgba(255, 255, 255, 0.06);
   border-radius: 11px;
@@ -192,21 +192,21 @@ row { background: none; }
   margin-bottom: 6px;
   margin-right: 4px;
 }
-row:hover .wc-card { background: #1b1b21; }
-row:selected .wc-card {
+row:hover .sc-card { background: #1b1b21; }
+row:selected .sc-card {
   border-color: rgba(111, 155, 255, 0.6);
   background: rgba(111, 155, 255, 0.12);
 }
-.wc-card.wc-is-pinned { border-left: 3px solid #6f9bff; padding-left: 9px; }
+.sc-card.sc-is-pinned { border-left: 3px solid #6f9bff; padding-left: 9px; }
 
-.wc-meta { font-size: 0.76rem; opacity: 0.45; }
-.wc-actions { opacity: 0; transition: opacity 120ms ease; }
-row:hover .wc-actions, row:selected .wc-actions, .wc-actions:focus-within { opacity: 1; }
-.wc-actions button { min-width: 28px; min-height: 28px; padding: 0; }
-.wc-actions.wc-has-pin { opacity: 1; }
-.wc-pin-on { color: #6f9bff; }
+.sc-meta { font-size: 0.76rem; opacity: 0.45; }
+.sc-actions { opacity: 0; transition: opacity 120ms ease; }
+row:hover .sc-actions, row:selected .sc-actions, .sc-actions:focus-within { opacity: 1; }
+.sc-actions button { min-width: 28px; min-height: 28px; padding: 0; }
+.sc-actions.sc-has-pin { opacity: 1; }
+.sc-pin-on { color: #6f9bff; }
 
-.wc-confirm {
+.sc-confirm {
   background: rgba(240, 160, 70, 0.14);
   border: 1px solid rgba(240, 160, 70, 0.38);
   border-radius: 9px;
@@ -215,8 +215,8 @@ row:hover .wc-actions, row:selected .wc-actions, .wc-actions:focus-within { opac
 
 scrollbar { background: none; border: none; }
 scrollbar slider { min-width: 7px; border-radius: 7px; }
-.wc-empty { opacity: 0.45; }
-.wc-thumb { border-radius: 7px; }
+.sc-empty { opacity: 0.45; }
+.sc-thumb { border-radius: 7px; }
 """
 
 
@@ -281,9 +281,9 @@ def paste_into_focused():
     Mutter forwards XTEST events from Xwayland through the compositor, so this
     reaches Wayland windows too. GNOME starts Xwayland with -enable-ei-portal,
     so the first paste of a session raises a Remote Desktop portal prompt; set
-    WINCLIP_NO_PASTE=1 to keep the clipboard-only behaviour instead.
+    SCRAPS_NO_PASTE=1 to keep the clipboard-only behaviour instead.
     """
-    if os.environ.get("WINCLIP_NO_PASTE"):
+    if os.environ.get("SCRAPS_NO_PASTE"):
         return False
     parts = _xtest()
     if parts is None:
@@ -340,6 +340,7 @@ def build_app(daemon):
         def __init__(self, app):
             super().__init__(application=app, title="Clipboard")
             self.set_default_size(370, 520)
+            self.set_icon_name(APP_ID)
             self.set_resizable(False)
             self.was_active = False
             self.pinned = 0
@@ -347,21 +348,21 @@ def build_app(daemon):
             self.pending = None    # (action, entries) awaiting confirmation
             self.textures = {}     # decoded thumbnails, keyed by file path
 
-            self.add_css_class("wc-window")
+            self.add_css_class("sc-window")
 
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            root.add_css_class("wc-root")
+            root.add_css_class("sc-root")
 
             header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            brand = Gtk.Image.new_from_icon_name("edit-paste-symbolic")
+            brand = Gtk.Image.new_from_icon_name("dev.spark.scraps-symbolic")
             brand.set_pixel_size(19)
-            brand.add_css_class("wc-brand")
+            brand.add_css_class("sc-brand")
             header.append(brand)
-            title = Gtk.Label(label="winclip", xalign=0)
-            title.add_css_class("wc-title")
+            title = Gtk.Label(label="scraps", xalign=0)
+            title.add_css_class("sc-title")
             header.append(title)
             self.count = Gtk.Label(xalign=0, hexpand=True)
-            self.count.add_css_class("wc-count")
+            self.count.add_css_class("sc-count")
             header.append(self.count)
             self.clear_btn = Gtk.Button(label="Clear all")
             self.clear_btn.add_css_class("flat")
@@ -373,7 +374,7 @@ def build_app(daemon):
             # Inline confirmation, so clearing never needs a separate dialog.
             self.confirm = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
             bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            bar.add_css_class("wc-confirm")
+            bar.add_css_class("sc-confirm")
             self.confirm_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
             bar.append(self.confirm_label)
             cancel = Gtk.Button(label="Cancel")
@@ -408,7 +409,7 @@ def build_app(daemon):
             hint = Gtk.Label(xalign=0, wrap=True,
                              label="Double-click or Enter pastes · Ctrl+C copies · "
                                    "Ctrl+A all · Ctrl+P pin · Del remove")
-            hint.add_css_class("wc-meta")
+            hint.add_css_class("sc-meta")
             root.append(hint)
 
             self.set_content(root)
@@ -494,7 +495,7 @@ def build_app(daemon):
                 row.set_header(None)
                 return
             label = Gtk.Label(label=section, xalign=0)
-            label.add_css_class("wc-section")
+            label.add_css_class("sc-section")
             row.set_header(label)
 
         def meta_text(self, entry):
@@ -525,13 +526,13 @@ def build_app(daemon):
         def make_empty(self):
             box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
                           valign=Gtk.Align.CENTER)
-            box.add_css_class("wc-empty")
+            box.add_css_class("sc-empty")
             icon = Gtk.Image.new_from_icon_name("edit-paste-symbolic")
             icon.set_pixel_size(48)
             box.append(icon)
             box.append(Gtk.Label(label="Nothing copied yet"))
             sub = Gtk.Label(label="Copy something and it shows up here")
-            sub.add_css_class("wc-meta")
+            sub.add_css_class("sc-meta")
             box.append(sub)
             return box
 
@@ -565,17 +566,17 @@ def build_app(daemon):
             row.add_controller(click)
 
             card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            card.add_css_class("wc-card")
+            card.add_css_class("sc-card")
             pinned = entry.get("pinned")
             if pinned:
-                card.add_css_class("wc-is-pinned")
+                card.add_css_class("sc-is-pinned")
 
             body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
             if entry.get("kind") == "image":
                 pic = Gtk.Picture.new_for_paintable(self.texture_for(entry))
                 pic.set_content_fit(Gtk.ContentFit.COVER)
                 pic.set_size_request(-1, 110)
-                pic.add_css_class("wc-thumb")
+                pic.add_css_class("sc-thumb")
                 body.append(pic)
             else:
                 text = entry.get("text", "")
@@ -587,20 +588,20 @@ def build_app(daemon):
                 body.append(label)
 
             meta_label = Gtk.Label(label=self.meta_text(entry), xalign=0)
-            meta_label.add_css_class("wc-meta")
+            meta_label.add_css_class("sc-meta")
             body.append(meta_label)
             row.meta_label = meta_label
             card.append(body)
 
             actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
                               valign=Gtk.Align.START)
-            actions.add_css_class("wc-actions")
+            actions.add_css_class("sc-actions")
             if pinned:
-                actions.add_css_class("wc-has-pin")  # stays visible, not just on hover
+                actions.add_css_class("sc-has-pin")  # stays visible, not just on hover
 
             pin = self.icon_button("view-pin-symbolic", 18)
             if pinned:
-                pin.add_css_class("wc-pin-on")
+                pin.add_css_class("sc-pin-on")
             pin.set_tooltip_text("Unpin" if pinned else "Pin (kept when you clear)")
             pin.connect("clicked", lambda *_: self.toggle_pin([entry]))
             actions.append(pin)
@@ -779,7 +780,7 @@ def build_app(daemon):
 
             return False
 
-    class WinclipApp(Adw.Application):
+    class ScrapsApp(Adw.Application):
         def __init__(self):
             super().__init__(application_id=APP_ID,
                              flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
@@ -829,7 +830,7 @@ def build_app(daemon):
                 return
             self.panel.show_panel()
 
-    return WinclipApp()
+    return ScrapsApp()
 
 
 def watch_clipboard(display, on_change):

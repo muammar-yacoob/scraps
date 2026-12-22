@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 128 128" width="128" height="128">
+  <rect width="128" height="128" rx="28" fill="#15151a"/>
+  <!-- the pile: two scraps already kept, one on top -->
+  <rect x="30" y="34" width="52" height="60" rx="5" fill="#3a5fa8" transform="rotate(-11 56 64)"/>
+  <rect x="44" y="32" width="52" height="60" rx="5" fill="#5278d6" transform="rotate(7 70 62)"/>
+  <path fill="#eef2fb" d="M38 30h50v54l-6.2 5.2-6.2-4.3-6.3 5.2-6.2-4.3-6.3 5.2-6.2-4.3-6.3 5.2V30z"/>
+  <g fill="#9fb4e0">
+    <rect x="48" y="44" width="30" height="5" rx="2.5"/>
+    <rect x="48" y="57" width="22" height="5" rx="2.5"/>
+  </g>
+</svg>

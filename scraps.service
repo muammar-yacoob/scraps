@@ -1,11 +1,11 @@
 [Unit]
-Description=winclip clipboard history watcher
+Description=Scraps clipboard history watcher
 PartOf=graphical-session.target
 After=graphical-session.target
 
 [Service]
 Type=simple
-ExecStart=%h/.local/bin/winclip daemon
+ExecStart=%h/.local/bin/scraps daemon
 Restart=on-failure
 RestartSec=3
 

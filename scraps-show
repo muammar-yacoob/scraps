@@ -4,7 +4,7 @@
 # Everything on the hot path is a shell builtin: one `sh` start, two reads and
 # a kill. Starting Python costs ~1s, and even a `gdbus` call costs ~40ms in
 # D-Bus connect and auth, which is far too much for a keypress.
-PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/winclip.pid"
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/scraps.pid"
 
 if read -r pid < "$PIDFILE" 2>/dev/null && [ -n "$pid" ]; then
     # /proc/<pid>/cmdline has no trailing newline, so `read` reports failure
@@ -12,9 +12,9 @@ if read -r pid < "$PIDFILE" 2>/dev/null && [ -n "$pid" ]; then
     cmd=""
     read -r cmd < "/proc/$pid/cmdline" 2>/dev/null
     case "$cmd" in
-        *winclip*) kill -USR1 "$pid" 2>/dev/null && exit 0 ;;
+        *scraps*) kill -USR1 "$pid" 2>/dev/null && exit 0 ;;
     esac
 fi
 
 # No daemon: fall back to a standalone panel.
-exec "$(dirname "$(readlink -f "$0")")/winclip"
+exec "$(dirname "$(readlink -f "$0")")/scraps"

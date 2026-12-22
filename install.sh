@@ -1,19 +1,19 @@
 #!/usr/bin/env bash
-# Install winclip: the panel, the watcher service, and the Super+V shortcut.
+# Install scraps: the panel, the watcher service, and the Super+V shortcut.
 set -euo pipefail
 
 BIN="$HOME/.local/bin"
 UNIT="$HOME/.config/systemd/user"
 SRC="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BIND_SCREENSHOT="${WINCLIP_BIND_SCREENSHOT:-0}"
+BIND_SCREENSHOT="${SCRAPS_BIND_SCREENSHOT:-0}"
 
 say() { printf '  %s\n' "$*"; }
 die() { printf 'error: %s\n' "$*" >&2; exit 1; }
 
-echo "winclip install"
+echo "scraps install"
 
 # -- requirements ----------------------------------------------------------
-[ "${XDG_SESSION_TYPE:-}" = "wayland" ] || say "warning: not a Wayland session; winclip targets GNOME on Wayland"
+[ "${XDG_SESSION_TYPE:-}" = "wayland" ] || say "warning: not a Wayland session; scraps targets GNOME on Wayland"
 command -v python3 >/dev/null || die "python3 is required"
 command -v wl-copy >/dev/null || die "wl-clipboard is required (apt install wl-clipboard)"
 python3 -c "
@@ -25,30 +25,37 @@ say "dependencies ok"
 
 # -- files -----------------------------------------------------------------
 mkdir -p "$BIN" "$UNIT"
-install -m 755 "$SRC/winclip" "$BIN/winclip"
-install -m 755 "$SRC/winclip-show" "$BIN/winclip-show"
-install -m 644 "$SRC/winclip.service" "$UNIT/winclip.service"
-say "installed $BIN/winclip"
+install -m 755 "$SRC/scraps" "$BIN/scraps"
+install -m 755 "$SRC/scraps-show" "$BIN/scraps-show"
+install -m 644 "$SRC/scraps.service" "$UNIT/scraps.service"
+
+ICONS="$HOME/.local/share/icons/hicolor"
+install -Dm 644 "$SRC/icons/dev.spark.scraps.svg" "$ICONS/scalable/apps/dev.spark.scraps.svg"
+install -Dm 644 "$SRC/icons/dev.spark.scraps-symbolic.svg" "$ICONS/symbolic/apps/dev.spark.scraps-symbolic.svg"
+install -Dm 644 "$SRC/scraps.desktop" "$HOME/.local/share/applications/dev.spark.scraps.desktop"
+gtk-update-icon-cache -qtf "$ICONS" 2>/dev/null || true
+update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
+say "installed $BIN/scraps"
 
 systemctl --user daemon-reload
-systemctl --user enable --now winclip.service
+systemctl --user enable --now scraps.service
 say "daemon enabled"
 
 # -- shortcut --------------------------------------------------------------
 # GNOME keeps custom shortcuts in numbered slots; claim the first free one,
-# or reuse ours if winclip is already bound.
+# or reuse ours if scraps is already bound.
 if command -v gsettings >/dev/null; then
   ROOT=/org/gnome/settings-daemon/plugins/media-keys
   SCHEMA=org.gnome.settings-daemon.plugins.media-keys
   LIST=$(gsettings get "$SCHEMA" custom-keybindings)
 
-  # Reuse our own slot if winclip is already bound.
+  # Reuse our own slot if scraps is already bound.
   slot=""
   for n in $(seq 0 20); do
     path="$ROOT/custom-keybindings/custom$n/"
     case "$LIST" in *"$path"*) ;; *) continue ;; esac
     cmd=$(gsettings get "$SCHEMA.custom-keybinding:$path" command 2>/dev/null || echo "''")
-    case "$cmd" in *winclip*) slot="$path"; break ;; esac
+    case "$cmd" in *scraps*) slot="$path"; break ;; esac
   done
 
   # Otherwise take a slot that is both unlisted and empty, so we never
@@ -66,7 +73,7 @@ if command -v gsettings >/dev/null; then
 
   KEY="$SCHEMA.custom-keybinding:$slot"
   gsettings set "$KEY" name 'Clipboard history'
-  gsettings set "$KEY" command "$BIN/winclip-show"
+  gsettings set "$KEY" command "$BIN/scraps-show"
   gsettings set "$KEY" binding '<Super>v'
   case "$LIST" in
     *"$slot"*) ;;
@@ -80,7 +87,7 @@ if command -v gsettings >/dev/null; then
     say "bound Super+S to the GNOME screenshot UI"
   fi
 else
-  say "gsettings not found; bind Super+V to '$BIN/winclip' yourself"
+  say "gsettings not found; bind Super+V to '$BIN/scraps' yourself"
 fi
 
 echo
