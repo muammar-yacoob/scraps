@@ -37,6 +37,7 @@ events. So the watcher opens the X11 display and listens to
 - Clearing and deleting both ask first, inline — no dialog window
 - Search, or just start typing
 - Keeps the last 20 unpinned entries, plus every pinned one
+- Settings on a page of the same window, never a second one
 - Opens in about 20ms
 - Skips clipboard offers tagged by password managers
 - History is yours alone: `~/.local/share/scraps`, mode `700`
@@ -118,16 +119,32 @@ scraps calls it through `ctypes`.
 **The one-time prompt.** GNOME starts Xwayland with `-enable-ei-portal`, so the
 first paste in a login session raises a Remote Desktop portal prompt. Allow it
 once and it holds for that session; it is not written to the permission store,
-so it asks again after you log back in. To skip pasting entirely and keep
-clipboard-only behaviour:
+so it asks again after you log back in. The prompt is the system's own window
+and no application can draw, embed or restyle it — if one could, any app could
+forge it. What Scraps can do is let you turn pasting off, in **Settings →
+Paste automatically**, which stops the prompt from ever appearing.
 
-```bash
-systemctl --user edit scraps.service   # add: Environment=SCRAPS_NO_PASTE=1
-```
+For a scripted install, `Environment=SCRAPS_NO_PASTE=1` on the service forces
+pasting off regardless of the setting.
 
 Pasting also needs the target to use <kbd>Ctrl</kbd>+<kbd>V</kbd>; terminals
 that want <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> will not take it. The
 entry is on the clipboard either way.
+
+## Settings
+
+The gear in the panel header opens a settings page **inside the same window** —
+Scraps never spawns a second one.
+
+| Setting | Default | What it does |
+| --- | --- | --- |
+| Paste automatically | on | Double-click pastes into the focused field. Off means it only copies, and GNOME's permission prompt never appears. |
+| Close when it loses focus | on | Click away and the panel goes. Off keeps it open while you work. |
+| Keep | 20 items | How many unpinned entries to hold: 10, 20 or 50. Pinned items are kept on top of this, however many there are. |
+| Remember images | on | Screenshots and copied images, held as thumbnails. Off is text only. |
+
+Settings live in `~/.config/scraps/config.json`. Changing the history size
+re-prunes immediately.
 
 ## Requirements
 

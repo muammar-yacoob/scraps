@@ -27,7 +27,17 @@ LOCK = DATA / "lock"
 RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
 PIDFILE = RUNTIME / "scraps.pid"
 
-MAX_UNPINNED = 20
+CONFIG_DIR = pathlib.Path(
+    os.environ.get("XDG_CONFIG_HOME") or pathlib.Path.home() / ".config") / "scraps"
+CONFIG = CONFIG_DIR / "config.json"
+DEFAULTS = {
+    "auto_paste": True,       # double-click pastes, not just copies
+    "close_on_unfocus": True,  # the way the Windows panel behaves
+    "keep_images": True,
+    "max_unpinned": 20,
+}
+HISTORY_SIZES = (10, 20, 50)
+
 MAX_TEXT_BYTES = 128 * 1024
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 APP_ID = "dev.spark.scraps"
@@ -45,6 +55,45 @@ TEXT_MIMES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain")
 # --------------------------------------------------------------------------
 # storage
 # --------------------------------------------------------------------------
+
+_cfg_cache = None
+_cfg_sig = None
+
+
+def cfg(key):
+    """Read one setting, re-reading the file only when it has changed."""
+    global _cfg_cache, _cfg_sig
+    try:
+        st = CONFIG.stat()
+        sig = (st.st_mtime_ns, st.st_size)
+    except OSError:
+        sig = None
+    if sig != _cfg_sig or _cfg_cache is None:
+        values = dict(DEFAULTS)
+        try:
+            with open(CONFIG, "r", encoding="utf-8") as fh:
+                stored = json.load(fh)
+            if isinstance(stored, dict):
+                values.update({k: v for k, v in stored.items() if k in DEFAULTS})
+        except (OSError, ValueError):
+            pass
+        if values["max_unpinned"] not in HISTORY_SIZES:
+            values["max_unpinned"] = DEFAULTS["max_unpinned"]
+        _cfg_cache, _cfg_sig = values, sig
+    return _cfg_cache[key]
+
+
+def set_cfg(key, value):
+    global _cfg_cache, _cfg_sig
+    values = {k: cfg(k) for k in DEFAULTS}
+    values[key] = value
+    CONFIG_DIR.mkdir(parents=True, exist_ok=True)
+    tmp = CONFIG.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(values, fh, indent=2)
+    tmp.replace(CONFIG)
+    _cfg_cache, _cfg_sig = None, None
+
 
 def _ensure_dirs():
     IMG.mkdir(parents=True, exist_ok=True)
@@ -70,12 +119,13 @@ def save(items):
 
 
 def prune(items):
-    """Keep every pinned item plus the newest MAX_UNPINNED unpinned ones."""
+    """Keep every pinned item plus the newest few unpinned ones."""
+    limit = cfg("max_unpinned")
     kept, unpinned = [], 0
     for it in items:
         if it.get("pinned"):
             kept.append(it)
-        elif unpinned < MAX_UNPINNED:
+        elif unpinned < limit:
             kept.append(it)
             unpinned += 1
     live = {it["file"] for it in kept if it.get("kind") == "image" and it.get("file")}
@@ -125,6 +175,8 @@ def record(kind, raw):
             return
         entry = {"id": digest, "kind": "text", "text": text}
     else:
+        if not cfg("keep_images"):
+            return
         if len(raw) > MAX_IMAGE_BYTES:
             return
         _ensure_dirs()
@@ -213,6 +265,16 @@ row:hover .sc-actions, row:selected .sc-actions, .sc-actions:focus-within { opac
   padding: 7px 8px 7px 12px;
 }
 
+.sc-settings { padding: 2px 2px 8px 2px; }
+.sc-setting {
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 11px;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+}
+.sc-setting-name { font-weight: 600; }
+
 scrollbar { background: none; border: none; }
 scrollbar slider { min-width: 7px; border-radius: 7px; }
 .sc-empty { opacity: 0.45; }
@@ -283,7 +345,7 @@ def paste_into_focused():
     so the first paste of a session raises a Remote Desktop portal prompt; set
     SCRAPS_NO_PASTE=1 to keep the clipboard-only behaviour instead.
     """
-    if os.environ.get("SCRAPS_NO_PASTE"):
+    if os.environ.get("SCRAPS_NO_PASTE") or not cfg("auto_paste"):
         return False
     parts = _xtest()
     if parts is None:
@@ -364,12 +426,26 @@ def build_app(daemon):
             self.count = Gtk.Label(xalign=0, hexpand=True)
             self.count.add_css_class("sc-count")
             header.append(self.count)
+            self.settings_btn = self.icon_button("emblem-system-symbolic", 16)
+            self.settings_icon = self.settings_btn.get_child()
+            self.settings_btn.set_tooltip_text("Settings")
+            self.settings_btn.connect(
+                "clicked",
+                lambda *_: self.show_settings(
+                    self.stack.get_visible_child_name() != "settings"))
+            header.append(self.settings_btn)
+
             self.clear_btn = Gtk.Button(label="Clear all")
             self.clear_btn.add_css_class("flat")
             self.clear_btn.set_tooltip_text("Remove everything except pinned items")
             self.clear_btn.connect("clicked", lambda *_: self.ask("clear"))
             header.append(self.clear_btn)
             root.append(header)
+
+            self.stack = Gtk.Stack(vexpand=True)
+            self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
+            self.stack.set_transition_duration(110)
+            listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
             # Inline confirmation, so clearing never needs a separate dialog.
             self.confirm = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
@@ -386,12 +462,12 @@ def build_app(daemon):
             self.confirm_ok.connect("clicked", self.do_confirm)
             bar.append(self.confirm_ok)
             self.confirm.set_child(bar)
-            root.append(self.confirm)
+            listing.append(self.confirm)
 
             self.search = Gtk.SearchEntry(placeholder_text="Search clipboard")
             self.search.connect("search-changed", lambda *_: self.listbox.invalidate_filter())
             self.search.set_key_capture_widget(self)  # start typing to filter
-            root.append(self.search)
+            listing.append(self.search)
 
             self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE)
             self.listbox.set_filter_func(self.filter_row)
@@ -404,13 +480,17 @@ def build_app(daemon):
             # its own gutter instead so nothing is ever covered.
             scroll.set_overlay_scrolling(False)
             scroll.set_child(self.listbox)
-            root.append(scroll)
+            listing.append(scroll)
 
             hint = Gtk.Label(xalign=0, wrap=True,
                              label="Double-click or Enter pastes · Ctrl+C copies · "
                                    "Ctrl+A all · Ctrl+P pin · Del remove")
             hint.add_css_class("sc-meta")
-            root.append(hint)
+            listing.append(hint)
+
+            self.stack.add_named(listing, "list")
+            self.stack.add_named(self.build_settings(), "settings")
+            root.append(self.stack)
 
             self.set_content(root)
 
@@ -423,6 +503,8 @@ def build_app(daemon):
 
         # -- showing / hiding ---------------------------------------------
         def show_panel(self):
+            if self.stack.get_visible_child_name() == "settings":
+                self.show_settings(False)
             self.search.set_text("")
             self.ask(None)
             if history_sig() != self.sig:
@@ -454,7 +536,7 @@ def build_app(daemon):
                 return
             if self.is_active():
                 self.was_active = True
-            elif self.was_active:
+            elif self.was_active and cfg("close_on_unfocus"):
                 self.hide_panel()
 
         # -- data ---------------------------------------------------------
@@ -476,7 +558,7 @@ def build_app(daemon):
             self.sig = history_sig()
 
             loose = len(items) - self.pinned
-            parts = [f"{loose}/{MAX_UNPINNED}"]
+            parts = [f"{loose}/{cfg('max_unpinned')}"]
             if self.pinned:
                 parts.append(f"{self.pinned} pinned")
             self.count.set_label(" · ".join(parts) if items else "")
@@ -547,6 +629,98 @@ def build_app(daemon):
                     return None
                 self.textures[path] = texture
             return texture
+
+        # -- settings ------------------------------------------------------
+        def build_settings(self):
+            """Settings live on a page of this window, never in a dialog."""
+            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
+            page.add_css_class("sc-settings")
+
+            behaviour = self.settings_group("Behaviour")
+            self.sw_paste = self.switch_row(
+                behaviour, "Paste automatically",
+                "Double-click drops the item straight into whatever you were "
+                "typing in. GNOME asks for remote-control permission the first "
+                "time each login — that prompt is the system's, not ours.",
+                cfg("auto_paste"), lambda v: set_cfg("auto_paste", v))
+            self.sw_focus = self.switch_row(
+                behaviour, "Close when it loses focus",
+                "Click away and the panel goes, the way the Windows one does.",
+                cfg("close_on_unfocus"), lambda v: set_cfg("close_on_unfocus", v))
+            page.append(behaviour)
+
+            history = self.settings_group("History")
+            size_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            size_row.add_css_class("sc-setting")
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+            name = Gtk.Label(label="Keep", xalign=0)
+            name.add_css_class("sc-setting-name")
+            text.append(name)
+            sub = Gtk.Label(label="Pinned items are kept on top of this, however many.",
+                            xalign=0, wrap=True)
+            sub.add_css_class("sc-meta")
+            text.append(sub)
+            size_row.append(text)
+            self.size_combo = Gtk.DropDown.new_from_strings(
+                [f"{n} items" for n in HISTORY_SIZES])
+            self.size_combo.set_valign(Gtk.Align.CENTER)
+            self.size_combo.set_selected(HISTORY_SIZES.index(cfg("max_unpinned")))
+            self.size_combo.connect("notify::selected", self.on_size_changed)
+            size_row.append(self.size_combo)
+            history.append(size_row)
+
+            self.sw_images = self.switch_row(
+                history, "Remember images",
+                "Screenshots and copied images, held as thumbnails. Off means "
+                "text only.",
+                cfg("keep_images"), lambda v: set_cfg("keep_images", v))
+            page.append(history)
+
+            where = Gtk.Label(xalign=0, wrap=True, selectable=True,
+                              label=f"History lives in {DATA}, readable only by you.")
+            where.add_css_class("sc-meta")
+            page.append(where)
+            return page
+
+        def settings_group(self, title):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
+            label = Gtk.Label(label=title, xalign=0)
+            label.add_css_class("sc-section")
+            box.append(label)
+            return box
+
+        def switch_row(self, parent, title, subtitle, active, on_change):
+            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
+            row.add_css_class("sc-setting")
+            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
+            name = Gtk.Label(label=title, xalign=0)
+            name.add_css_class("sc-setting-name")
+            text.append(name)
+            sub = Gtk.Label(label=subtitle, xalign=0, wrap=True)
+            sub.add_css_class("sc-meta")
+            text.append(sub)
+            row.append(text)
+            switch = Gtk.Switch(active=active, valign=Gtk.Align.CENTER)
+            switch.connect("state-set", lambda _sw, state: (on_change(state), False)[1])
+            row.append(switch)
+            parent.append(row)
+            return switch
+
+        def on_size_changed(self, *_):
+            set_cfg("max_unpinned", HISTORY_SIZES[self.size_combo.get_selected()])
+            mutate(prune)   # apply the new ceiling right away
+            self.sig = None  # force a rebuild next time the list is shown
+
+        def show_settings(self, on):
+            self.stack.set_visible_child_name("settings" if on else "list")
+            self.search.set_key_capture_widget(None if on else self)
+            self.clear_btn.set_visible(not on)
+            self.count.set_visible(not on)
+            self.settings_icon.set_from_icon_name(
+                "go-previous-symbolic" if on else "emblem-system-symbolic")
+            self.settings_btn.set_tooltip_text("Back" if on else "Settings")
+            if not on and self.sig is None:
+                self.reload()
 
         def icon_button(self, name, size=16):
             button = Gtk.Button()
@@ -726,6 +900,12 @@ def build_app(daemon):
 
         # -- keys ----------------------------------------------------------
         def on_key(self, _ctrl, keyval, _code, state):
+            if self.stack.get_visible_child_name() == "settings":
+                if keyval == Gdk.KEY_Escape:
+                    self.show_settings(False)
+                    return True
+                return False
+
             typing = self.search.has_focus()
             ctrl = state & Gdk.ModifierType.CONTROL_MASK
             alt = state & Gdk.ModifierType.ALT_MASK
