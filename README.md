@@ -70,12 +70,13 @@ WINCLIP_BIND_SCREENSHOT=1 ./install.sh
 | --- | --- |
 | <kbd>Super</kbd>+<kbd>V</kbd> | Open the panel, or close it again |
 | Type anything | Filter the list |
-| <kbd>Enter</kbd> or click | Copy the selection and close |
+| Double-click | Paste the entry where you were typing |
+| <kbd>Enter</kbd> | Same, for the current selection |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select everything on screen |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and close |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy without pasting |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Pin or unpin the selection |
 | <kbd>Delete</kbd> | Remove the selection, after confirming |
-| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Copy the nth entry and close |
+| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste the nth entry |
 | <kbd>Esc</kbd> | Cancel the confirmation, clear the search, then close |
 
 Ctrl-click and Shift-click pick several entries at once. Copying more than one
@@ -104,19 +105,29 @@ The daemon runs under `GDK_BACKEND=x11` for the clipboard reason above. GDK
 binds to one backend per process, so the panel is an Xwayland window too; with
 `xwayland-native-scaling` (default on GNOME 49+) it renders natively.
 
-## Why it does not paste for you
+## Pasting
 
-Picking an entry puts it on the clipboard; you press
-<kbd>Ctrl</kbd>+<kbd>V</kbd> yourself.
+Double-click an entry, or press <kbd>Enter</kbd>, and winclip copies it,
+closes, and taps <kbd>Ctrl</kbd>+<kbd>V</kbd> at whatever had focus before.
 
-Auto-paste was built and then removed. Synthesising the keystroke means XTEST,
-and GNOME now starts Xwayland with `-enable-ei-portal`, so XTEST input is
-routed through the Remote Desktop portal. A clipboard manager would be asking
-you to grant blanket remote control of your desktop, with a permission prompt
-to match, to save a single keystroke. `ydotool` is no better: it wants write
-access to `/dev/uinput`.
+The keystroke goes through XTEST, which Mutter forwards from Xwayland into the
+compositor, so it reaches Wayland windows too — no `ydotool` and no
+`/dev/uinput` grant. `libXtst` is already present on any X-capable system and
+winclip calls it through `ctypes`.
 
-Not worth it. One keystroke is cheaper than that permission.
+**The one-time prompt.** GNOME starts Xwayland with `-enable-ei-portal`, so the
+first paste in a login session raises a Remote Desktop portal prompt. Allow it
+once and it holds for that session; it is not written to the permission store,
+so it asks again after you log back in. To skip pasting entirely and keep
+clipboard-only behaviour:
+
+```bash
+systemctl --user edit winclip.service   # add: Environment=WINCLIP_NO_PASTE=1
+```
+
+Pasting also needs the target to use <kbd>Ctrl</kbd>+<kbd>V</kbd>; terminals
+that want <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd> will not take it. The
+entry is on the clipboard either way.
 
 ## Requirements
 
