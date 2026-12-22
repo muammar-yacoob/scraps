@@ -9,6 +9,7 @@ Subcommands:
 """
 
 import atexit
+import ctypes
 import fcntl
 import hashlib
 import json
@@ -23,7 +24,6 @@ DATA = pathlib.Path.home() / ".local/share/winclip"
 IMG = DATA / "img"
 HIST = DATA / "history.json"
 LOCK = DATA / "lock"
-ICONS = DATA / "icons"
 RUNTIME = pathlib.Path(os.environ.get("XDG_RUNTIME_DIR") or "/tmp")
 PIDFILE = RUNTIME / "winclip.pid"
 
@@ -31,18 +31,13 @@ MAX_UNPINNED = 20
 MAX_TEXT_BYTES = 128 * 1024
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 APP_ID = "dev.spark.winclip"
+# Long enough for the panel to unmap and the previous window to take focus.
+PASTE_DELAY_MS = 130
 
 # Clipboard offers carrying this type come from password managers.
 SECRET_HINTS = ("x-kde-passwordManagerHint",)
 TEXT_MIMES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain")
 
-# Adwaita's pin is a thin needle at this size, so ship a heavier one. Named
-# *-symbolic so GTK recolours it to follow the theme and the accent colour.
-PIN_SVG = """<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" \
-viewBox="0 0 16 16"><path d="M4.9.9h6.2a1.05 1.05 0 0 1 0 2.1h-.42l.55 3.05c1.4\
-.74 2.3 2.08 2.3 3.75a.75.75 0 0 1-.75.75H8.85v3.55L8 15.9l-.85-1.8v-3.55H3.22a\
-.75.75 0 0 1-.75-.75c0-1.67.9-3.01 2.3-3.75l.55-3.05H4.9a1.05 1.05 0 0 1 \
-0-2.1z"/></svg>"""
 
 
 # --------------------------------------------------------------------------
@@ -158,13 +153,6 @@ def cmd_clear():
     return 0
 
 
-def install_icon():
-    """Write the bundled pin icon where GTK's icon theme can find it."""
-    actions = ICONS / "hicolor/scalable/actions"
-    actions.mkdir(parents=True, exist_ok=True)
-    icon = actions / "winclip-pin-symbolic.svg"
-    if not icon.exists() or icon.read_text() != PIN_SVG:
-        icon.write_text(PIN_SVG)
 
 
 # --------------------------------------------------------------------------
@@ -235,6 +223,64 @@ def human_age(ts):
     return f"{secs // 86400}d ago"
 
 
+KEYSYM_CONTROL_L = 0xFFE3
+KEYSYM_V = 0x0076
+
+
+def _xtest():
+    """Open an XTEST-capable X connection, or None if unavailable."""
+    try:
+        x11 = ctypes.CDLL("libX11.so.6")
+        xtst = ctypes.CDLL("libXtst.so.6")
+    except OSError:
+        return None
+    x11.XOpenDisplay.restype = ctypes.c_void_p
+    x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    x11.XKeysymToKeycode.restype = ctypes.c_ubyte
+    x11.XKeysymToKeycode.argtypes = [ctypes.c_void_p, ctypes.c_ulong]
+    x11.XFlush.argtypes = [ctypes.c_void_p]
+    x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    xtst.XTestFakeKeyEvent.argtypes = [ctypes.c_void_p, ctypes.c_uint,
+                                       ctypes.c_int, ctypes.c_ulong]
+    xtst.XTestQueryExtension.argtypes = [ctypes.c_void_p] + [ctypes.POINTER(ctypes.c_int)] * 4
+
+    name = (os.environ.get("DISPLAY") or ":0").encode()
+    display = x11.XOpenDisplay(name)
+    if not display:
+        return None
+    ints = [ctypes.c_int() for _ in range(4)]
+    if not xtst.XTestQueryExtension(display, *(ctypes.byref(i) for i in ints)):
+        x11.XCloseDisplay(display)
+        return None
+    return x11, xtst, display
+
+
+def paste_into_focused():
+    """Tap Ctrl+V at whatever holds the keyboard focus now.
+
+    Mutter routes XTEST events from Xwayland through the compositor, so this
+    reaches Wayland windows too. If XTEST is unavailable the entry is still on
+    the clipboard, so the worst case is that you press Ctrl+V yourself.
+    """
+    parts = _xtest()
+    if parts is None:
+        return False
+    x11, xtst, display = parts
+    try:
+        ctrl = x11.XKeysymToKeycode(display, KEYSYM_CONTROL_L)
+        v = x11.XKeysymToKeycode(display, KEYSYM_V)
+        if not ctrl or not v:
+            return False
+        xtst.XTestFakeKeyEvent(display, ctrl, True, 0)
+        xtst.XTestFakeKeyEvent(display, v, True, 0)
+        xtst.XTestFakeKeyEvent(display, v, False, 0)
+        xtst.XTestFakeKeyEvent(display, ctrl, False, 0)
+        x11.XFlush(display)
+        return True
+    finally:
+        x11.XCloseDisplay(display)
+
+
 def copy_entries(entries):
     """Put the selection on the clipboard; several text items join as lines."""
     if not entries:
@@ -259,6 +305,13 @@ def build_app(daemon):
     gi.require_version("Gdk", "4.0")
     gi.require_version("Adw", "1")
     from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+
+    try:  # GLib.unix_signal_add is deprecated in newer PyGObject
+        gi.require_version("GLibUnix", "2.0")
+        from gi.repository import GLibUnix
+        unix_signal_add = GLibUnix.signal_add
+    except (ValueError, ImportError):
+        unix_signal_add = GLib.unix_signal_add
 
     class Panel(Adw.ApplicationWindow):
         def __init__(self, app):
@@ -312,7 +365,6 @@ def build_app(daemon):
             self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE)
             self.listbox.set_filter_func(self.filter_row)
             self.listbox.set_header_func(self.header_for)
-            self.listbox.connect("row-activated", self.on_activate)
             self.listbox.set_placeholder(self.make_empty())
 
             scroll = Gtk.ScrolledWindow(vexpand=True)
@@ -321,8 +373,8 @@ def build_app(daemon):
             root.append(scroll)
 
             hint = Gtk.Label(xalign=0, wrap=True,
-                             label="Enter copy · Ctrl+A all · Ctrl+C copy · "
-                                   "Ctrl+P pin · Del remove")
+                             label="Double-click or Enter pastes · Ctrl+C copies · "
+                                   "Ctrl+A all · Ctrl+P pin · Del remove")
             hint.add_css_class("wc-meta")
             root.append(hint)
 
@@ -473,6 +525,12 @@ def build_app(daemon):
         def make_row(self, entry):
             row = Gtk.ListBoxRow()
             row.entry = entry
+            # Single click should only select, so a double click can mean
+            # "use this one" the way the request asked.
+            row.set_activatable(False)
+            click = Gtk.GestureClick()
+            click.connect("pressed", self.on_row_click, row)
+            row.add_controller(click)
 
             card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
             card.add_css_class("wc-card")
@@ -508,7 +566,7 @@ def build_app(daemon):
             if pinned:
                 actions.add_css_class("wc-has-pin")  # stays visible, not just on hover
 
-            pin = self.icon_button("winclip-pin-symbolic")
+            pin = self.icon_button("view-pin-symbolic")
             if pinned:
                 pin.add_css_class("wc-pin-on")
             pin.set_tooltip_text("Unpin" if pinned else "Pin (kept when you clear)")
@@ -533,12 +591,22 @@ def build_app(daemon):
                 return False
             return needle in row.entry.get("text", "").lower()
 
-        def on_activate(self, _listbox, row):
-            chosen = self.selection() or [row.entry]
+        def on_row_click(self, gesture, n_press, _x, _y, row):
+            if n_press < 2:
+                return
+            gesture.set_state(Gtk.EventSequenceState.CLAIMED)
+            chosen = self.selection()
             if row.entry not in chosen:
                 chosen = [row.entry]
-            copy_entries(chosen)
+            self.use_entries(chosen)
+
+        def use_entries(self, entries):
+            """Copy, close, then paste once focus is back where it was."""
+            if not entries:
+                return
+            copy_entries(entries)
             self.hide_panel()
+            GLib.timeout_add(PASTE_DELAY_MS, lambda: (paste_into_focused(), False)[1])
 
         def copy_selection(self):
             entries = self.selection()
@@ -610,12 +678,15 @@ def build_app(daemon):
                     self.hide_panel()
                 return True
 
+            if keyval in (Gdk.KEY_Return, Gdk.KEY_KP_Enter) and not typing:
+                self.use_entries(self.selection())
+                return True
+
             if alt and Gdk.KEY_1 <= keyval <= Gdk.KEY_9:
                 rows = self.visible_rows()
                 index = keyval - Gdk.KEY_1
                 if index < len(rows):
-                    copy_entries([rows[index].entry])
-                    self.hide_panel()
+                    self.use_entries([rows[index].entry])
                 return True
 
             if ctrl and keyval in (Gdk.KEY_a, Gdk.KEY_A):
@@ -658,7 +729,6 @@ def build_app(daemon):
             display = Gdk.Display.get_default()
             Gtk.StyleContext.add_provider_for_display(
                 display, provider, Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
-            Gtk.IconTheme.get_for_display(display).add_search_path(str(ICONS))
 
             if daemon:
                 # Stay resident so Super+V only costs a D-Bus message, and build
@@ -669,10 +739,10 @@ def build_app(daemon):
                 watch_clipboard(display, self.on_clipboard)
                 # SIGUSR1 is the toggle: a shell can raise it with a builtin,
                 # where a D-Bus call costs ~40ms of connect and auth.
-                GLib.unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1,
-                                     self.on_toggle_signal)
+                unix_signal_add(GLib.PRIORITY_HIGH, signal.SIGUSR1,
+                                self.on_toggle_signal)
                 for sig in (signal.SIGTERM, signal.SIGINT):
-                    GLib.unix_signal_add(GLib.PRIORITY_HIGH, sig, self.on_quit_signal)
+                    unix_signal_add(GLib.PRIORITY_HIGH, sig, self.on_quit_signal)
 
         def on_quit_signal(self):
             self.quit()  # exit via the main loop so the pidfile is cleaned up
@@ -770,7 +840,6 @@ def cmd_daemon():
     # the clipboard is only readable from Xwayland.
     os.environ["GDK_BACKEND"] = "x11"
     os.environ.setdefault("DISPLAY", ":0")
-    install_icon()
     write_pidfile()
     return build_app(daemon=True).run([])
 
@@ -778,7 +847,6 @@ def cmd_daemon():
 def cmd_panel():
     os.environ["GDK_BACKEND"] = "x11"
     os.environ.setdefault("DISPLAY", ":0")
-    install_icon()
     return build_app(daemon=False).run([])
 
 

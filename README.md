@@ -70,12 +70,13 @@ WINCLIP_BIND_SCREENSHOT=1 ./install.sh
 | --- | --- |
 | <kbd>Super</kbd>+<kbd>V</kbd> | Open the panel, or close it again |
 | Type anything | Filter the list |
-| <kbd>Enter</kbd> | Copy the selection and close |
+| Double-click | Paste the entry into whatever you were typing in |
+| <kbd>Enter</kbd> | Same, for the current selection |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select everything on screen |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and close |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection without pasting |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Pin or unpin the selection |
 | <kbd>Delete</kbd> | Remove the selection |
-| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Copy the nth entry and close |
+| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste the nth entry |
 | <kbd>Esc</kbd> | Cancel the confirmation, clear the search, then close |
 
 Ctrl-click and Shift-click pick several entries at once. Copying more than one
@@ -104,12 +105,17 @@ The daemon runs under `GDK_BACKEND=x11` for the clipboard reason above. GDK
 binds to one backend per process, so the panel is an Xwayland window too; with
 `xwayland-native-scaling` (default on GNOME 49+) it renders natively.
 
-## One difference from Windows
+## Pasting
 
-Picking an entry puts it on the clipboard; you then press
-<kbd>Ctrl</kbd>+<kbd>V</kbd> yourself. winclip does not type the paste for you,
-because synthesising keystrokes on Wayland means `ydotool` and a uinput
-permission grant. That felt like a steep price for saving one keystroke.
+Double-click an entry (or press <kbd>Enter</kbd>) and winclip copies it, closes,
+and taps <kbd>Ctrl</kbd>+<kbd>V</kbd> at whatever had focus before.
+
+The keystroke goes through XTEST, which Mutter forwards from Xwayland into the
+compositor, so it lands in Wayland windows too. This needs no `ydotool` and no
+uinput grant — `libXtst` is already on any X-capable system, and winclip calls
+it through `ctypes`. If XTEST is unavailable, or the target app wants a
+different paste key (many terminals use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>),
+the entry is still on the clipboard, so you just paste it yourself.
 
 ## Requirements
 
