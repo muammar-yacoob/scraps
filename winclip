@@ -162,38 +162,61 @@ def cmd_clear():
 # --------------------------------------------------------------------------
 
 CSS = """
-.wc-root { padding: 10px; }
-.wc-title { font-weight: 700; font-size: 1.05rem; }
-.wc-count { font-size: 0.8rem; opacity: 0.5; }
-.wc-section { font-size: 0.75rem; font-weight: 700; opacity: 0.5; margin: 8px 2px 4px 2px; }
+/* A deliberate near-black palette, so the panel reads the same on any theme. */
+window.wc-window { background: #0b0b0d; color: #ededf0; }
+.wc-root { padding: 12px; }
+
+.wc-brand { min-width: 22px; min-height: 22px; color: #6f9bff; }
+.wc-title { font-weight: 700; font-size: 1.02rem; letter-spacing: 0.01em; }
+.wc-count { font-size: 0.78rem; opacity: 0.42; }
+.wc-section {
+  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em;
+  text-transform: uppercase; opacity: 0.38; margin: 10px 2px 5px 2px;
+}
+
+entry.search {
+  background: #141418; border: 1px solid rgba(255, 255, 255, 0.07);
+  border-radius: 9px; min-height: 34px; color: #ededf0;
+}
+entry.search:focus-within { border-color: rgba(111, 155, 255, 0.55); }
+
+button.flat { color: #b9b9c2; border-radius: 8px; }
+button.flat:hover { background: rgba(255, 255, 255, 0.07); color: #ededf0; }
+
 row { background: none; }
 .wc-card {
-  background: @card_bg_color;
-  border-radius: 10px;
+  background: #141418;
+  border: 1px solid rgba(255, 255, 255, 0.06);
+  border-radius: 11px;
   padding: 10px 12px;
   margin-bottom: 6px;
-  border: 1px solid transparent;
+  margin-right: 4px;
 }
-row:hover .wc-card { background: shade(@card_bg_color, 1.12); }
+row:hover .wc-card { background: #1b1b21; }
 row:selected .wc-card {
-  border-color: @accent_bg_color;
-  background: alpha(@accent_bg_color, 0.14);
+  border-color: rgba(111, 155, 255, 0.6);
+  background: rgba(111, 155, 255, 0.12);
 }
-.wc-card.wc-is-pinned { border-left: 3px solid @accent_bg_color; padding-left: 9px; }
-.wc-meta { font-size: 0.78rem; opacity: 0.55; }
+.wc-card.wc-is-pinned { border-left: 3px solid #6f9bff; padding-left: 9px; }
+
+.wc-meta { font-size: 0.76rem; opacity: 0.45; }
 .wc-actions { opacity: 0; transition: opacity 120ms ease; }
 row:hover .wc-actions, row:selected .wc-actions, .wc-actions:focus-within { opacity: 1; }
 .wc-actions button { min-width: 28px; min-height: 28px; padding: 0; }
 .wc-actions.wc-has-pin { opacity: 1; }
-.wc-pin-on { color: @accent_color; }
+.wc-pin-on { color: #6f9bff; }
+
 .wc-confirm {
-  background: alpha(@warning_bg_color, 0.18);
-  border: 1px solid alpha(@warning_bg_color, 0.5);
-  border-radius: 8px;
+  background: rgba(240, 160, 70, 0.14);
+  border: 1px solid rgba(240, 160, 70, 0.38);
+  border-radius: 9px;
   padding: 7px 8px 7px 12px;
 }
-.wc-empty { opacity: 0.55; }
-.wc-thumb { border-radius: 6px; }
+
+scrollbar { background: none; border: none; }
+scrollbar slider { min-width: 7px; border-radius: 7px; }
+.wc-empty { opacity: 0.45; }
+.wc-thumb { border-radius: 7px; }
 """
 
 
@@ -324,11 +347,17 @@ def build_app(daemon):
             self.pending = None    # (action, entries) awaiting confirmation
             self.textures = {}     # decoded thumbnails, keyed by file path
 
+            self.add_css_class("wc-window")
+
             root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
             root.add_css_class("wc-root")
 
             header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            title = Gtk.Label(label="Clipboard", xalign=0)
+            brand = Gtk.Image.new_from_icon_name("edit-paste-symbolic")
+            brand.set_pixel_size(19)
+            brand.add_css_class("wc-brand")
+            header.append(brand)
+            title = Gtk.Label(label="winclip", xalign=0)
             title.add_css_class("wc-title")
             header.append(title)
             self.count = Gtk.Label(xalign=0, hexpand=True)
@@ -370,6 +399,9 @@ def build_app(daemon):
 
             scroll = Gtk.ScrolledWindow(vexpand=True)
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            # Overlay scrollbars float on top of the row buttons; give the bar
+            # its own gutter instead so nothing is ever covered.
+            scroll.set_overlay_scrolling(False)
             scroll.set_child(self.listbox)
             root.append(scroll)
 
@@ -755,6 +787,8 @@ def build_app(daemon):
 
         def do_startup(self):
             Adw.Application.do_startup(self)
+            Adw.StyleManager.get_default().set_color_scheme(
+                Adw.ColorScheme.FORCE_DARK)
             provider = Gtk.CssProvider()
             provider.load_from_data(CSS.encode("utf-8"))
             display = Gdk.Display.get_default()
