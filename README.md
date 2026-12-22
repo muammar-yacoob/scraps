@@ -140,11 +140,12 @@ Scraps never spawns a second one.
 | --- | --- | --- |
 | Paste automatically | on | Double-click pastes into the focused field. Off means it only copies, and GNOME's permission prompt never appears. |
 | Close when it loses focus | on | Click away and the panel goes. Off keeps it open while you work. |
-| Keep | 20 items | How many unpinned entries to hold: 10, 20 or 50. Pinned items are kept on top of this, however many there are. |
+| Keep | 20 | How many unpinned entries to hold, on a slider: 5, 10, 20, 30 or 50. Pinned items are kept on top of this, however many there are. |
 | Remember images | on | Screenshots and copied images, held as thumbnails. Off is text only. |
 
-Settings live in `~/.config/scraps/config.json`. Changing the history size
-re-prunes immediately.
+The arrow at the top right restores every default. Settings live in
+`~/.config/scraps/config.json`, and changing the history size re-prunes
+immediately.
 
 ## Requirements
 

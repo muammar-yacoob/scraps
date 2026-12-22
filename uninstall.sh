@@ -12,6 +12,7 @@ systemctl --user daemon-reload 2>/dev/null || true
 rm -f "$HOME/.local/bin/scraps" "$HOME/.local/bin/scraps-show"
 rm -f "$HOME/.local/share/icons/hicolor/scalable/apps/dev.spark.scraps.svg" \
       "$HOME/.local/share/icons/hicolor/symbolic/apps/dev.spark.scraps-symbolic.svg" \
+      "$HOME/.local/share/icons/hicolor/symbolic/apps/dev.spark.scraps-pin-symbolic.svg" \
       "$HOME/.local/share/applications/dev.spark.scraps.desktop"
 
 # Drop any shortcut slot that points at scraps.

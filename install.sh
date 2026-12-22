@@ -32,6 +32,7 @@ install -m 644 "$SRC/scraps.service" "$UNIT/scraps.service"
 ICONS="$HOME/.local/share/icons/hicolor"
 install -Dm 644 "$SRC/icons/dev.spark.scraps.svg" "$ICONS/scalable/apps/dev.spark.scraps.svg"
 install -Dm 644 "$SRC/icons/dev.spark.scraps-symbolic.svg" "$ICONS/symbolic/apps/dev.spark.scraps-symbolic.svg"
+install -Dm 644 "$SRC/icons/dev.spark.scraps-pin-symbolic.svg" "$ICONS/symbolic/apps/dev.spark.scraps-pin-symbolic.svg"
 install -Dm 644 "$SRC/scraps.desktop" "$HOME/.local/share/applications/dev.spark.scraps.desktop"
 gtk-update-icon-cache -qtf "$ICONS" 2>/dev/null || true
 update-desktop-database -q "$HOME/.local/share/applications" 2>/dev/null || true
