@@ -26,12 +26,13 @@ say "dependencies ok"
 # -- files -----------------------------------------------------------------
 mkdir -p "$BIN" "$UNIT"
 install -m 755 "$SRC/winclip" "$BIN/winclip"
+install -m 755 "$SRC/winclip-show" "$BIN/winclip-show"
 install -m 644 "$SRC/winclip.service" "$UNIT/winclip.service"
 say "installed $BIN/winclip"
 
 systemctl --user daemon-reload
 systemctl --user enable --now winclip.service
-say "watcher service enabled"
+say "daemon enabled"
 
 # -- shortcut --------------------------------------------------------------
 # GNOME keeps custom shortcuts in numbered slots; claim the first free one,
@@ -65,7 +66,7 @@ if command -v gsettings >/dev/null; then
 
   KEY="$SCHEMA.custom-keybinding:$slot"
   gsettings set "$KEY" name 'Clipboard history'
-  gsettings set "$KEY" command "$BIN/winclip"
+  gsettings set "$KEY" command "$BIN/winclip-show"
   gsettings set "$KEY" binding '<Super>v'
   case "$LIST" in
     *"$slot"*) ;;

@@ -1,0 +1,20 @@
+#!/bin/sh
+# Fast trigger for the Super+V shortcut.
+#
+# Everything on the hot path is a shell builtin: one `sh` start, two reads and
+# a kill. Starting Python costs ~1s, and even a `gdbus` call costs ~40ms in
+# D-Bus connect and auth, which is far too much for a keypress.
+PIDFILE="${XDG_RUNTIME_DIR:-/tmp}/winclip.pid"
+
+if read -r pid < "$PIDFILE" 2>/dev/null && [ -n "$pid" ]; then
+    # /proc/<pid>/cmdline has no trailing newline, so `read` reports failure
+    # even when it fills the variable. Check the value, not the status.
+    cmd=""
+    read -r cmd < "/proc/$pid/cmdline" 2>/dev/null
+    case "$cmd" in
+        *winclip*) kill -USR1 "$pid" 2>/dev/null && exit 0 ;;
+    esac
+fi
+
+# No daemon: fall back to a standalone panel.
+exec "$(dirname "$(readlink -f "$0")")/winclip"

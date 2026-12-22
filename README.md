@@ -33,10 +33,17 @@ events. So the watcher opens the X11 display and listens to
 - Text and images, images shown as thumbnails
 - **Pinned items survive "Clear all"** and never age out of the history
 - Pinned and Recent sections, pinned always on top
+- Multi-select with the usual keys: select all, copy, delete
+- Clearing asks first, inline — no dialog window
 - Search, or just start typing
 - Keeps the last 20 unpinned entries, plus every pinned one
+- Opens in about 20ms
 - Skips clipboard offers tagged by password managers
 - History is yours alone: `~/.local/share/winclip`, mode `700`
+
+<p align="center">
+  <img src="docs/clear-confirm.png" alt="The inline clear confirmation" width="370">
+</p>
 
 ## Install
 
@@ -63,11 +70,39 @@ WINCLIP_BIND_SCREENSHOT=1 ./install.sh
 | --- | --- |
 | <kbd>Super</kbd>+<kbd>V</kbd> | Open the panel, or close it again |
 | Type anything | Filter the list |
-| <kbd>Enter</kbd> | Copy the selected entry and close |
+| <kbd>Enter</kbd> | Copy the selection and close |
+| <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select everything on screen |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and close |
+| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Pin or unpin the selection |
+| <kbd>Delete</kbd> | Remove the selection |
 | <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Copy the nth entry and close |
-| <kbd>Ctrl</kbd>+<kbd>P</kbd> | Pin or unpin the selected entry |
-| <kbd>Delete</kbd> | Remove the selected entry |
-| <kbd>Esc</kbd> | Clear the search, then close |
+| <kbd>Esc</kbd> | Cancel the confirmation, clear the search, then close |
+
+Ctrl-click and Shift-click pick several entries at once. Copying more than one
+text entry joins them with newlines.
+
+## Why there is a daemon
+
+Starting Python and importing GTK costs roughly a second — far too long for a
+keypress. So the watcher and the panel share one resident process that builds
+the window up front and realizes it immediately, and
+<kbd>Super</kbd>+<kbd>V</kbd> only has to wake it.
+
+Getting from ~1.3s to ~20ms meant removing three costs, each measured rather
+than guessed:
+
+| Cost | Fix |
+| --- | --- |
+| ~1s of Python and GTK imports per keypress | Keep one resident process |
+| ~40ms of D-Bus connect and auth per `gdbus` call | Toggle with `SIGUSR1`, which a shell sends as a builtin — the trigger is now ~6ms, near the floor for starting `sh` at all |
+| ~40ms rebuilding every row on each open | Skip the rebuild unless the history file changed, and cache decoded thumbnails |
+
+If the daemon is not running, `winclip-show` falls back to a standalone panel,
+which is slow to appear but still works.
+
+The daemon runs under `GDK_BACKEND=x11` for the clipboard reason above. GDK
+binds to one backend per process, so the panel is an Xwayland window too; with
+`xwayland-native-scaling` (default on GNOME 49+) it renders natively.
 
 ## One difference from Windows
 
@@ -97,7 +132,8 @@ sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 wl-clipboard
 | Part | Role |
 | --- | --- |
 | `winclip` | Panel, watcher and store in one file |
-| `winclip watch` | Listens on Xwayland, run by the user service |
+| `winclip-show` | The fast trigger bound to the shortcut |
+| `winclip daemon` | Watcher plus resident panel, run by the user service |
 | `~/.local/share/winclip/history.json` | The history |
 | `~/.local/share/winclip/img/` | Clipboard images, as PNGs |
 

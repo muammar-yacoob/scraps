@@ -9,7 +9,7 @@ systemctl --user disable --now winclip.service 2>/dev/null || true
 rm -f "$HOME/.config/systemd/user/winclip.service"
 systemctl --user daemon-reload 2>/dev/null || true
 
-rm -f "$HOME/.local/bin/winclip"
+rm -f "$HOME/.local/bin/winclip" "$HOME/.local/bin/winclip-show"
 
 # Drop any shortcut slot that points at winclip.
 if command -v gsettings >/dev/null; then
