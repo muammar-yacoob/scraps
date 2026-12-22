@@ -1,0 +1,596 @@
+#!/usr/bin/env python3
+"""winclip - a small Windows-style clipboard history for GNOME/Wayland.
+
+Subcommands:
+  winclip                 open the clipboard panel (toggles if already open)
+  winclip watch           record clipboard changes (used by the systemd unit)
+  winclip capture KIND    append stdin to history
+  winclip clear           drop everything that is not pinned
+"""
+
+import fcntl
+import hashlib
+import json
+import os
+import pathlib
+import subprocess
+import sys
+import time
+
+DATA = pathlib.Path.home() / ".local/share/winclip"
+IMG = DATA / "img"
+HIST = DATA / "history.json"
+LOCK = DATA / "lock"
+
+MAX_UNPINNED = 20
+MAX_TEXT_BYTES = 128 * 1024
+MAX_IMAGE_BYTES = 12 * 1024 * 1024
+APP_ID = "dev.spark.winclip"
+
+# Clipboard offers carrying this type come from password managers.
+SECRET_HINTS = ("x-kde-passwordManagerHint",)
+TEXT_MIMES = ("text/plain;charset=utf-8", "UTF8_STRING", "text/plain")
+
+
+# --------------------------------------------------------------------------
+# storage
+# --------------------------------------------------------------------------
+
+def _ensure_dirs():
+    IMG.mkdir(parents=True, exist_ok=True)
+    os.chmod(DATA, 0o700)
+
+
+def load():
+    try:
+        with open(HIST, "r", encoding="utf-8") as fh:
+            items = json.load(fh)
+    except (OSError, ValueError):
+        return []
+    return items if isinstance(items, list) else []
+
+
+def save(items):
+    _ensure_dirs()
+    tmp = HIST.with_suffix(".tmp")
+    with open(tmp, "w", encoding="utf-8") as fh:
+        json.dump(items, fh, ensure_ascii=False)
+    os.chmod(tmp, 0o600)
+    tmp.replace(HIST)
+
+
+def prune(items):
+    """Keep every pinned item plus the newest MAX_UNPINNED unpinned ones."""
+    kept, unpinned = [], 0
+    for it in items:
+        if it.get("pinned"):
+            kept.append(it)
+        elif unpinned < MAX_UNPINNED:
+            kept.append(it)
+            unpinned += 1
+    live = {it["file"] for it in kept if it.get("kind") == "image" and it.get("file")}
+    for blob in IMG.glob("*.png"):
+        if str(blob) not in live:
+            blob.unlink(missing_ok=True)
+    return kept
+
+
+class locked:
+    """Serialise history writes between the watcher and the panel."""
+
+    def __enter__(self):
+        _ensure_dirs()
+        self.fh = open(LOCK, "a+")
+        fcntl.flock(self.fh, fcntl.LOCK_EX)
+        return self
+
+    def __exit__(self, *exc):
+        fcntl.flock(self.fh, fcntl.LOCK_UN)
+        self.fh.close()
+        return False
+
+
+def mutate(fn):
+    """Run fn(items) -> items under the lock and persist the result."""
+    with locked():
+        items = fn(load())
+        save(items)
+        return items
+
+
+# --------------------------------------------------------------------------
+# capture
+# --------------------------------------------------------------------------
+
+def record(kind, raw):
+    """Insert one clipboard payload at the top of the history."""
+    if not raw:
+        return
+    digest = hashlib.sha256(raw).hexdigest()[:16]
+
+    if kind == "text":
+        if len(raw) > MAX_TEXT_BYTES:
+            return
+        try:
+            text = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            return
+        if not text.strip():
+            return
+        entry = {"id": digest, "kind": "text", "text": text}
+    else:
+        if len(raw) > MAX_IMAGE_BYTES:
+            return
+        _ensure_dirs()
+        blob = IMG / f"{digest}.png"
+        if not blob.exists():
+            blob.write_bytes(raw)
+            os.chmod(blob, 0o600)
+        entry = {"id": digest, "kind": "image", "file": str(blob), "bytes": len(raw)}
+
+    entry["ts"] = time.time()
+
+    def apply(items):
+        # Re-copying something keeps its pin and moves it back to the top.
+        entry["pinned"] = any(it.get("id") == digest and it.get("pinned") for it in items)
+        rest = [it for it in items if it.get("id") != digest]
+        return prune([entry] + rest)
+
+    mutate(apply)
+
+
+def cmd_capture(kind):
+    record(kind, sys.stdin.buffer.read())
+    return 0
+
+
+def cmd_watch():
+    """Record every clipboard change.
+
+    GNOME's compositor implements neither wlr-data-control nor
+    ext-data-control, so `wl-paste --watch` cannot see the clipboard here.
+    Mutter does mirror the clipboard onto Xwayland, which both allows
+    unfocused reads and reports changes as events, so we listen there
+    instead of polling.
+    """
+    os.environ["GDK_BACKEND"] = "x11"
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Gdk", "4.0")
+    from gi.repository import Gdk, GLib, Gtk  # noqa: F401  (Gtk inits GDK)
+
+    name = os.environ.get("DISPLAY") or ":0"
+    display = Gdk.Display.open(name)
+    if display is None:
+        sys.stderr.write(f"winclip: cannot open X display {name}\n")
+        return 1
+
+    clipboard = display.get_clipboard()
+    last = {"digest": None}
+
+    def store(kind, data):
+        if not data:
+            return
+        digest = hashlib.sha256(data).hexdigest()[:16]
+        if digest == last["digest"]:
+            return  # one copy is announced more than once
+        last["digest"] = digest
+        record(kind, data)
+
+    def on_text(cb, res):
+        try:
+            text = cb.read_text_finish(res)
+        except GLib.Error:
+            return
+        if text and text.strip():
+            store("text", text.encode("utf-8"))
+
+    def on_texture(cb, res):
+        try:
+            texture = cb.read_texture_finish(res)
+        except GLib.Error:
+            return
+        if texture is not None:
+            store("image", texture.save_to_png_bytes().get_data())
+
+    def on_changed(cb):
+        formats = cb.get_formats()
+        if any(formats.contain_mime_type(h) for h in SECRET_HINTS):
+            return
+        if any(formats.contain_mime_type(m) for m in TEXT_MIMES):
+            cb.read_text_async(None, on_text)
+        elif formats.contain_mime_type("image/png"):
+            cb.read_texture_async(None, on_texture)
+
+    clipboard.connect("changed", on_changed)
+    on_changed(clipboard)  # pick up whatever is already on the clipboard
+    GLib.MainLoop().run()
+    return 0
+
+
+def cmd_clear():
+    mutate(lambda items: prune([it for it in items if it.get("pinned")]))
+    return 0
+
+
+# --------------------------------------------------------------------------
+# panel
+# --------------------------------------------------------------------------
+
+CSS = """
+.wc-root { padding: 10px; }
+.wc-title { font-weight: 700; font-size: 1.05rem; }
+.wc-count { font-size: 0.8rem; opacity: 0.5; }
+.wc-section {
+  font-size: 0.75rem;
+  font-weight: 700;
+  opacity: 0.5;
+  margin: 8px 2px 4px 2px;
+}
+row { background: none; }
+.wc-card {
+  background: @card_bg_color;
+  border-radius: 10px;
+  padding: 10px 12px;
+  margin-bottom: 6px;
+  border: 1px solid transparent;
+}
+row:hover .wc-card { background: shade(@card_bg_color, 1.12); }
+row:selected .wc-card { border-color: @accent_bg_color; }
+.wc-card.wc-is-pinned {
+  border-left: 3px solid @accent_bg_color;
+  padding-left: 9px;
+}
+.wc-meta { font-size: 0.78rem; opacity: 0.55; }
+.wc-actions { opacity: 0; transition: opacity 120ms ease; }
+row:hover .wc-actions, row:selected .wc-actions, .wc-actions:focus-within { opacity: 1; }
+.wc-actions button { min-width: 26px; min-height: 26px; padding: 0; }
+.wc-actions.wc-has-pin { opacity: 1; }
+.wc-pin-on { color: @accent_color; }
+.wc-empty { opacity: 0.55; }
+.wc-thumb { border-radius: 6px; }
+"""
+
+
+def human_size(num):
+    if num < 1024:
+        return f"{num} B"
+    if num < 1024 * 1024:
+        return f"{num / 1024:.0f} KB"
+    return f"{num / (1024 * 1024):.1f} MB"
+
+
+def human_age(ts):
+    secs = max(0, int(time.time() - ts))
+    if secs < 60:
+        return "just now"
+    if secs < 3600:
+        return f"{secs // 60}m ago"
+    if secs < 86400:
+        return f"{secs // 3600}h ago"
+    return f"{secs // 86400}d ago"
+
+
+def copy_entry(entry):
+    if entry.get("kind") == "image":
+        blob = pathlib.Path(entry.get("file", ""))
+        if not blob.exists():
+            return
+        subprocess.run(["wl-copy", "--type", "image/png"], input=blob.read_bytes())
+    else:
+        subprocess.run(["wl-copy", "--"], input=entry.get("text", "").encode("utf-8"))
+
+
+def run_panel():
+    import gi
+    gi.require_version("Gtk", "4.0")
+    gi.require_version("Adw", "1")
+    from gi.repository import Adw, Gdk, Gio, Gtk
+
+    class Panel(Adw.ApplicationWindow):
+        def __init__(self, app):
+            super().__init__(application=app, title="Clipboard")
+            self.set_default_size(370, 520)
+            self.set_resizable(False)
+            self.was_active = False
+
+            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            root.add_css_class("wc-root")
+
+            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+            title = Gtk.Label(label="Clipboard", xalign=0)
+            title.add_css_class("wc-title")
+            header.append(title)
+            self.count = Gtk.Label(xalign=0, hexpand=True)
+            self.count.add_css_class("wc-count")
+            header.append(self.count)
+            self.clear_btn = Gtk.Button(label="Clear all")
+            self.clear_btn.add_css_class("flat")
+            self.clear_btn.set_tooltip_text("Remove everything except pinned items")
+            self.clear_btn.connect("clicked", self.on_clear)
+            header.append(self.clear_btn)
+            root.append(header)
+
+            self.search = Gtk.SearchEntry(placeholder_text="Search clipboard")
+            self.search.connect("search-changed", lambda *_: self.listbox.invalidate_filter())
+            self.search.set_key_capture_widget(self)  # start typing to filter
+            root.append(self.search)
+
+            self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.SINGLE)
+            self.listbox.set_filter_func(self.filter_row)
+            self.listbox.set_header_func(self.header_for)
+            self.listbox.connect("row-activated", self.on_activate)
+            self.listbox.set_placeholder(self.make_empty())
+
+            scroll = Gtk.ScrolledWindow(vexpand=True)
+            scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
+            scroll.set_child(self.listbox)
+            root.append(scroll)
+
+            hint = Gtk.Label(xalign=0, wrap=True,
+                             label="Enter copy · Ctrl+P pin · Del remove · Alt+1-9 pick")
+            hint.add_css_class("wc-meta")
+            root.append(hint)
+
+            self.set_content(root)
+
+            keys = Gtk.EventControllerKey()
+            keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
+            keys.connect("key-pressed", self.on_key)
+            self.add_controller(keys)
+            self.connect("notify::is-active", self.on_active_changed)
+
+            self.reload()
+
+        # -- data ---------------------------------------------------------
+        def reload(self):
+            while (row := self.listbox.get_first_child()) is not None:
+                self.listbox.remove(row)
+            items = load()
+            items.sort(key=lambda it: (not it.get("pinned"), -it.get("ts", 0)))
+            self.items = items
+            self.pinned = sum(1 for it in items if it.get("pinned"))
+            for entry in items:
+                self.listbox.append(self.make_row(entry))
+            first = self.listbox.get_row_at_index(0)
+            if first:
+                self.listbox.select_row(first)
+
+            loose = len(items) - self.pinned
+            parts = [f"{loose}/{MAX_UNPINNED}"]
+            if self.pinned:
+                parts.append(f"{self.pinned} pinned")
+            self.count.set_label(" · ".join(parts) if items else "")
+            self.clear_btn.set_sensitive(loose > 0)
+
+        def header_for(self, row, before):
+            """Split the list into Pinned / Recent, as the Windows panel does."""
+            if not self.pinned:
+                row.set_header(None)
+                return
+            section = "Pinned" if row.entry.get("pinned") else "Recent"
+            prior = None
+            if before is not None:
+                prior = "Pinned" if before.entry.get("pinned") else "Recent"
+            if section == prior:
+                row.set_header(None)
+                return
+            label = Gtk.Label(label=section, xalign=0)
+            label.add_css_class("wc-section")
+            row.set_header(label)
+
+        def visible_rows(self):
+            rows, i = [], 0
+            while (row := self.listbox.get_row_at_index(i)) is not None:
+                if row.get_child_visible() and self.filter_row(row):
+                    rows.append(row)
+                i += 1
+            return rows
+
+        def make_empty(self):
+            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
+                          valign=Gtk.Align.CENTER)
+            box.add_css_class("wc-empty")
+            icon = Gtk.Image.new_from_icon_name("edit-paste-symbolic")
+            icon.set_pixel_size(48)
+            box.append(icon)
+            box.append(Gtk.Label(label="Nothing copied yet"))
+            sub = Gtk.Label(label="Copy something and it shows up here")
+            sub.add_css_class("wc-meta")
+            box.append(sub)
+            return box
+
+        def make_row(self, entry):
+            row = Gtk.ListBoxRow()
+            row.entry = entry
+
+            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
+            card.add_css_class("wc-card")
+            if entry.get("pinned"):
+                card.add_css_class("wc-is-pinned")
+
+            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
+            if entry.get("kind") == "image":
+                pic = Gtk.Picture.new_for_filename(entry.get("file", ""))
+                pic.set_content_fit(Gtk.ContentFit.COVER)
+                pic.set_size_request(-1, 110)
+                pic.add_css_class("wc-thumb")
+                body.append(pic)
+                size = human_size(entry.get("bytes", 0))
+                meta = f"Image · {size} · {human_age(entry.get('ts', 0))}"
+            else:
+                text = entry.get("text", "")
+                label = Gtk.Label(label=text.strip(), xalign=0)
+                label.set_wrap(True)
+                label.set_wrap_mode(2)  # PANGO_WRAP_WORD_CHAR
+                label.set_ellipsize(3)  # PANGO_ELLIPSIZE_END
+                label.set_lines(3)
+                body.append(label)
+                meta = f"{len(text)} chars · {human_age(entry.get('ts', 0))}"
+
+            meta_label = Gtk.Label(label=meta, xalign=0)
+            meta_label.add_css_class("wc-meta")
+            body.append(meta_label)
+            card.append(body)
+
+            actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
+                              valign=Gtk.Align.START)
+            actions.add_css_class("wc-actions")
+            pinned = entry.get("pinned")
+            if pinned:
+                actions.add_css_class("wc-has-pin")  # stays visible, not just on hover
+
+            pin = Gtk.Button(icon_name="view-pin-symbolic")
+            pin.add_css_class("flat")
+            if pinned:
+                pin.add_css_class("wc-pin-on")
+            pin.set_tooltip_text(
+                "Unpin" if pinned else "Pin (kept when you clear)")
+            pin.connect("clicked", self.on_pin, entry)
+            actions.append(pin)
+
+            delete = Gtk.Button(icon_name="window-close-symbolic")
+            delete.add_css_class("flat")
+            delete.set_tooltip_text("Delete")
+            delete.connect("clicked", self.on_delete, entry)
+            actions.append(delete)
+
+            card.append(actions)
+            row.set_child(card)
+            return row
+
+        # -- handlers -----------------------------------------------------
+        def filter_row(self, row):
+            needle = self.search.get_text().strip().lower()
+            if not needle:
+                return True
+            entry = row.entry
+            if entry.get("kind") == "image":
+                return False
+            return needle in entry.get("text", "").lower()
+
+        def on_activate(self, _listbox, row):
+            copy_entry(row.entry)
+            self.get_application().quit()
+
+        def on_pin(self, _btn, entry):
+            def apply(items):
+                for it in items:
+                    if it.get("id") == entry["id"]:
+                        it["pinned"] = not it.get("pinned", False)
+                return items
+            mutate(apply)
+            self.reload()
+            self.select_id(entry["id"])  # follow the item into its new section
+
+        def on_delete(self, _btn, entry):
+            index = max(0, self.row_index(entry["id"]))
+            mutate(lambda items: prune([i for i in items if i.get("id") != entry["id"]]))
+            self.reload()
+            row = self.listbox.get_row_at_index(index) or \
+                self.listbox.get_row_at_index(index - 1)
+            if row is not None:
+                self.listbox.select_row(row)
+
+        def row_index(self, entry_id):
+            i = 0
+            while (row := self.listbox.get_row_at_index(i)) is not None:
+                if row.entry.get("id") == entry_id:
+                    return i
+                i += 1
+            return -1
+
+        def select_id(self, entry_id):
+            index = self.row_index(entry_id)
+            if index >= 0:
+                self.listbox.select_row(self.listbox.get_row_at_index(index))
+
+        def on_clear(self, _btn):
+            cmd_clear()
+            self.reload()
+
+        def on_key(self, _ctrl, keyval, _code, state):
+            typing = self.search.has_focus()
+            ctrl = state & Gdk.ModifierType.CONTROL_MASK
+            alt = state & Gdk.ModifierType.ALT_MASK
+
+            if keyval == Gdk.KEY_Escape:
+                if self.search.get_text():
+                    self.search.set_text("")  # first Esc drops the filter
+                    return True
+                self.get_application().quit()
+                return True
+
+            if alt and Gdk.KEY_1 <= keyval <= Gdk.KEY_9:
+                rows = self.visible_rows()
+                index = keyval - Gdk.KEY_1
+                if index < len(rows):
+                    copy_entry(rows[index].entry)
+                    self.get_application().quit()
+                return True
+
+            if ctrl and keyval in (Gdk.KEY_p, Gdk.KEY_P):
+                row = self.listbox.get_selected_row()
+                if row is not None:
+                    self.on_pin(None, row.entry)
+                return True
+
+            # Delete edits the query while typing, so only act outside the entry.
+            if keyval == Gdk.KEY_Delete and not typing:
+                row = self.listbox.get_selected_row()
+                if row is not None:
+                    self.on_delete(None, row.entry)
+                return True
+
+            return False
+
+        def on_active_changed(self, *_):
+            # Close when focus moves elsewhere, the way the Windows panel does.
+            if self.is_active():
+                self.was_active = True
+            elif self.was_active:
+                self.get_application().quit()
+
+    class App(Adw.Application):
+        def __init__(self):
+            super().__init__(application_id=APP_ID,
+                             flags=Gio.ApplicationFlags.DEFAULT_FLAGS)
+            self.win = None
+
+        def do_startup(self):
+            Adw.Application.do_startup(self)
+            provider = Gtk.CssProvider()
+            provider.load_from_data(CSS.encode("utf-8"))
+            Gtk.StyleContext.add_provider_for_display(
+                Gdk.Display.get_default(), provider,
+                Gtk.STYLE_PROVIDER_PRIORITY_APPLICATION)
+
+        def do_activate(self):
+            if self.win is not None:
+                self.quit()  # second Super+V toggles the panel shut
+                return
+            self.win = Panel(self)
+            self.win.present()
+
+    return App().run([])
+
+
+# --------------------------------------------------------------------------
+
+def main():
+    args = sys.argv[1:]
+    if not args:
+        return run_panel()
+    cmd = args[0]
+    if cmd == "capture":
+        return cmd_capture(args[1] if len(args) > 1 else "text")
+    if cmd == "watch":
+        return cmd_watch()
+    if cmd == "clear":
+        return cmd_clear()
+    sys.stderr.write(__doc__)
+    return 2
+
+
+if __name__ == "__main__":
+    sys.exit(main() or 0)
