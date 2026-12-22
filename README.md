@@ -34,7 +34,7 @@ events. So the watcher opens the X11 display and listens to
 - **Pinned items survive "Clear all"** and never age out of the history
 - Pinned and Recent sections, pinned always on top
 - Multi-select with the usual keys: select all, copy, delete
-- Clearing asks first, inline — no dialog window
+- Clearing and deleting both ask first, inline — no dialog window
 - Search, or just start typing
 - Keeps the last 20 unpinned entries, plus every pinned one
 - Opens in about 20ms
@@ -70,13 +70,12 @@ WINCLIP_BIND_SCREENSHOT=1 ./install.sh
 | --- | --- |
 | <kbd>Super</kbd>+<kbd>V</kbd> | Open the panel, or close it again |
 | Type anything | Filter the list |
-| Double-click | Paste the entry into whatever you were typing in |
-| <kbd>Enter</kbd> | Same, for the current selection |
+| <kbd>Enter</kbd> or click | Copy the selection and close |
 | <kbd>Ctrl</kbd>+<kbd>A</kbd> | Select everything on screen |
-| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection without pasting |
+| <kbd>Ctrl</kbd>+<kbd>C</kbd> | Copy the selection and close |
 | <kbd>Ctrl</kbd>+<kbd>P</kbd> | Pin or unpin the selection |
-| <kbd>Delete</kbd> | Remove the selection |
-| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Paste the nth entry |
+| <kbd>Delete</kbd> | Remove the selection, after confirming |
+| <kbd>Alt</kbd>+<kbd>1</kbd>…<kbd>9</kbd> | Copy the nth entry and close |
 | <kbd>Esc</kbd> | Cancel the confirmation, clear the search, then close |
 
 Ctrl-click and Shift-click pick several entries at once. Copying more than one
@@ -105,17 +104,19 @@ The daemon runs under `GDK_BACKEND=x11` for the clipboard reason above. GDK
 binds to one backend per process, so the panel is an Xwayland window too; with
 `xwayland-native-scaling` (default on GNOME 49+) it renders natively.
 
-## Pasting
+## Why it does not paste for you
 
-Double-click an entry (or press <kbd>Enter</kbd>) and winclip copies it, closes,
-and taps <kbd>Ctrl</kbd>+<kbd>V</kbd> at whatever had focus before.
+Picking an entry puts it on the clipboard; you press
+<kbd>Ctrl</kbd>+<kbd>V</kbd> yourself.
 
-The keystroke goes through XTEST, which Mutter forwards from Xwayland into the
-compositor, so it lands in Wayland windows too. This needs no `ydotool` and no
-uinput grant — `libXtst` is already on any X-capable system, and winclip calls
-it through `ctypes`. If XTEST is unavailable, or the target app wants a
-different paste key (many terminals use <kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>V</kbd>),
-the entry is still on the clipboard, so you just paste it yourself.
+Auto-paste was built and then removed. Synthesising the keystroke means XTEST,
+and GNOME now starts Xwayland with `-enable-ei-portal`, so XTEST input is
+routed through the Remote Desktop portal. A clipboard manager would be asking
+you to grant blanket remote control of your desktop, with a permission prompt
+to match, to save a single keystroke. `ydotool` is no better: it wants write
+access to `/dev/uinput`.
+
+Not worth it. One keystroke is cheaper than that permission.
 
 ## Requirements
 
