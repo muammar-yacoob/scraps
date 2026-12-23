@@ -41,6 +41,8 @@ HISTORY_SIZES = (5, 10, 20, 30, 50)
 MAX_TEXT_BYTES = 128 * 1024
 MAX_IMAGE_BYTES = 12 * 1024 * 1024
 APP_ID = "dev.spark.scraps"
+SC_HOVER_MS = 160        # row-button hover animation
+SC_PIN_GROWTH = 1.35     # how far the pin grows under the pointer
 # Long enough for the panel to unmap and the previous window to take focus.
 PASTE_DELAY_MS = 130
 KEYSYM_CONTROL_L = 0xFFE3
@@ -229,6 +231,21 @@ row:hover .sc-actions,
 row:selected .sc-actions,
 .sc-actions:focus-within,
 .sc-actions.sc-has-pin { opacity: 1; }
+
+/* The row buttons are the icon and nothing else: no frame, no fill, not even
+   on hover, so the only thing that moves when the pointer arrives is the mark
+   itself. The movement is in hover_fx(); GTK4's CSS transform does not reach
+   a widget's contents. */
+.sc-act {
+  background: none; background-image: none; border: none; box-shadow: none;
+  padding: 0; min-width: 0; min-height: 0; outline: none;
+}
+.sc-act:hover, .sc-act:active, .sc-act:focus { background: none; box-shadow: none; }
+
+/* Deleting is the one destructive thing a row offers, so the cross says so
+   under the pointer. libadwaita 1.6 and up; older versions simply leave the
+   icon its usual colour. */
+.sc-del:hover { color: var(--error-color); }
 """
 
 
@@ -339,7 +356,8 @@ def build_app(daemon):
     gi.require_version("Gtk", "4.0")
     gi.require_version("Gdk", "4.0")
     gi.require_version("Adw", "1")
-    from gi.repository import Adw, Gdk, Gio, GLib, Gtk
+    gi.require_version("Graphene", "1.0")
+    from gi.repository import Adw, Gdk, Gio, GLib, Graphene, Gsk, Gtk
 
     try:  # GLib.unix_signal_add is deprecated in newer PyGObject
         gi.require_version("GLibUnix", "2.0")
@@ -704,13 +722,65 @@ def build_app(daemon):
             if not on and self.sig is None:
                 self.reload()
 
-        def icon_button(self, name, size=16):
+        def icon_button(self, name, size=16, fx=None):
+            """A button that is an icon. With fx, one that reacts to the pointer.
+
+            GTK4's CSS transform applies to a widget's own box and not to what
+            is inside it, so neither the growing pin nor the turning cross can
+            be done in the stylesheet. Both are a GskTransform on a GtkFixed,
+            driven by AdwTimedAnimation, which is libadwaita's own and which
+            stands down on its own when the user has animations turned off.
+            """
             button = Gtk.Button()
             button.set_focus_on_click(False)
             image = Gtk.Image.new_from_icon_name(name)
             image.set_pixel_size(size)
-            button.set_child(image)
-            button.add_css_class("flat")
+            if fx is None:
+                button.set_child(image)
+                button.add_css_class("flat")
+                return button
+
+            button.add_css_class("sc-act")
+            # Room around the icon for it to grow and turn in without being
+            # clipped by its own button.
+            pad = 7
+            span = size + pad * 2
+            stage = Gtk.Fixed()
+            stage.set_size_request(span, span)
+            image.set_size_request(size, size)
+            stage.put(image, pad, pad)
+            button.set_child(stage)
+
+            mid = span / 2
+            inwards = Graphene.Point().init(mid, mid)
+            back = Graphene.Point().init(-mid, -mid)
+
+            def place(t):
+                """t is 0 at rest and 1 with the pointer on it."""
+                turn = Gsk.Transform().translate(inwards)
+                if fx == "spin":
+                    turn = turn.rotate(90 * t)
+                else:
+                    grown = 1 + (SC_PIN_GROWTH - 1) * t
+                    turn = turn.scale(grown, grown)
+                stage.set_child_transform(image, turn.translate(back))
+
+            anim = Adw.TimedAnimation.new(
+                button, 0, 1, SC_HOVER_MS,
+                Adw.CallbackAnimationTarget.new(place))
+            anim.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+
+            def toward(value):
+                # From wherever it currently is, so leaving mid-grow eases back
+                # rather than snapping to the far end first.
+                anim.set_value_from(anim.get_value())
+                anim.set_value_to(value)
+                anim.play()
+
+            motion = Gtk.EventControllerMotion()
+            motion.connect("enter", lambda *_: toward(1))
+            motion.connect("leave", lambda *_: toward(0))
+            button.add_controller(motion)
             return button
 
         def make_row(self, entry):
@@ -730,7 +800,7 @@ def build_app(daemon):
             if pinned:
                 actions.add_css_class("sc-has-pin")  # state, so always visible
 
-            pin = self.icon_button("dev.spark.scraps-pin-symbolic", 18)
+            pin = self.icon_button("dev.spark.scraps-pin-symbolic", 18, fx="grow")
             if pinned:
                 # The platform's own accent, whatever the user has it set to.
                 pin.add_css_class("accent")
@@ -738,7 +808,8 @@ def build_app(daemon):
             pin.connect("clicked", lambda *_: self.toggle_pin([entry]))
             actions.append(pin)
 
-            delete = self.icon_button("window-close-symbolic")
+            delete = self.icon_button("window-close-symbolic", fx="spin")
+            delete.add_css_class("sc-del")
             delete.set_tooltip_text("Delete")
             delete.connect("clicked", lambda *_: self.ask("delete", [entry]))
             actions.append(delete)
