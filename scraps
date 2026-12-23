@@ -751,19 +751,29 @@ def build_app(daemon):
             stage.put(image, pad, pad)
             button.set_child(stage)
 
-            mid = span / 2
-            inwards = Graphene.Point().init(mid, mid)
-            back = Graphene.Point().init(-mid, -mid)
+            # GtkFixed has no separate notion of position: put() is itself a
+            # translate, and set_child_transform replaces it outright. So the
+            # placement has to be part of the transform, or the icon jumps to
+            # the corner the moment the pointer first touches it.
+            #
+            # Read right to left, as transforms compose: take the icon's own
+            # centre to the origin, turn or grow it there, then put that centre
+            # where the icon sits in the button. At t = 0 the two translations
+            # cancel down to put()'s own offset, so nothing moves at rest, and
+            # the centre stays put at every t in between.
+            half = size / 2
+            seat = Graphene.Point().init(pad + half, pad + half)
+            centre = Graphene.Point().init(-half, -half)
 
             def place(t):
                 """t is 0 at rest and 1 with the pointer on it."""
-                turn = Gsk.Transform().translate(inwards)
+                turn = Gsk.Transform().translate(seat)
                 if fx == "spin":
                     turn = turn.rotate(90 * t)
                 else:
                     grown = 1 + (SC_PIN_GROWTH - 1) * t
                     turn = turn.scale(grown, grown)
-                stage.set_child_transform(image, turn.translate(back))
+                stage.set_child_transform(image, turn.translate(centre))
 
             anim = Adw.TimedAnimation.new(
                 button, 0, 1, SC_HOVER_MS,
@@ -781,6 +791,9 @@ def build_app(daemon):
             motion.connect("enter", lambda *_: toward(1))
             motion.connect("leave", lambda *_: toward(0))
             button.add_controller(motion)
+            # Kept reachable so the effect can be driven and measured without
+            # a pointer; nothing in the panel itself reads it.
+            button.hover = anim
             return button
 
         def make_row(self, entry):
