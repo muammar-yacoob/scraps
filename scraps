@@ -213,74 +213,22 @@ def cmd_clear():
 # presentation helpers
 # --------------------------------------------------------------------------
 
+# Almost nothing. The panel is built from libadwaita's own widgets, so the
+# platform supplies the colours, the spacing, the card shapes, the focus rings
+# and the hover states, and it follows the user's accent colour and their
+# theme. What is left here is the two things libadwaita has no class for.
 CSS = """
-/* A deliberate near-black palette, so the panel reads the same on any theme. */
-window.sc-window { background: #0b0b0d; color: #ededf0; }
-.sc-root { padding: 12px; }
+/* A clipboard thumbnail should match the row it sits in. */
+.sc-thumb { border-radius: 9px; }
 
-.sc-brand { min-width: 22px; min-height: 22px; color: #6f9bff; }
-.sc-title { font-weight: 700; font-size: 1.02rem; letter-spacing: 0.01em; }
-.sc-count { font-size: 0.78rem; opacity: 0.42; }
-.sc-section {
-  font-size: 0.7rem; font-weight: 700; letter-spacing: 0.08em;
-  text-transform: uppercase; opacity: 0.38; margin: 10px 2px 5px 2px;
-}
-
-entry.search {
-  background: #141418; border: 1px solid rgba(255, 255, 255, 0.07);
-  border-radius: 9px; min-height: 34px; color: #ededf0;
-}
-entry.search:focus-within { border-color: rgba(111, 155, 255, 0.55); }
-
-button.flat { color: #b9b9c2; border-radius: 8px; }
-button.flat:hover { background: rgba(255, 255, 255, 0.07); color: #ededf0; }
-
-row { background: none; }
-.sc-card {
-  background: #141418;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 11px;
-  padding: 10px 12px;
-  margin-bottom: 6px;
-  margin-right: 4px;
-}
-row:hover .sc-card { background: #1b1b21; }
-row:selected .sc-card {
-  border-color: rgba(111, 155, 255, 0.6);
-  background: rgba(111, 155, 255, 0.12);
-}
-.sc-card.sc-is-pinned { border-left: 3px solid #6f9bff; padding-left: 9px; }
-
-.sc-meta { font-size: 0.76rem; opacity: 0.45; }
+/* Row buttons stay out of the way until the row is under the pointer, the
+   keyboard focus, or the selection. A pinned row keeps its pin showing, since
+   that is state rather than an action. */
 .sc-actions { opacity: 0; transition: opacity 120ms ease; }
-row:hover .sc-actions, row:selected .sc-actions, .sc-actions:focus-within { opacity: 1; }
-.sc-actions button { min-width: 28px; min-height: 28px; padding: 0; }
+row:hover .sc-actions,
+row:selected .sc-actions,
+.sc-actions:focus-within,
 .sc-actions.sc-has-pin { opacity: 1; }
-.sc-pin-on { color: #6f9bff; }
-
-.sc-confirm {
-  background: rgba(240, 160, 70, 0.14);
-  border: 1px solid rgba(240, 160, 70, 0.38);
-  border-radius: 9px;
-  padding: 7px 8px 7px 12px;
-}
-
-.sc-settings { padding: 2px 2px 8px 2px; }
-.sc-setting {
-  background: #141418;
-  border: 1px solid rgba(255, 255, 255, 0.06);
-  border-radius: 11px;
-  padding: 10px 12px;
-  margin-bottom: 6px;
-}
-.sc-setting-name { font-weight: 600; }
-.sc-setting scale { margin: 0 2px; }
-.sc-setting scale marks label { font-size: 0.72rem; opacity: 0.45; }
-
-scrollbar { background: none; border: none; }
-scrollbar slider { min-width: 7px; border-radius: 7px; }
-.sc-empty { opacity: 0.45; }
-.sc-thumb { border-radius: 7px; }
 """
 
 
@@ -408,53 +356,57 @@ def build_app(daemon):
             self.set_resizable(False)
             self.was_active = False
             self.pinned = 0
+            self.count_text = ""
             self.sig = None        # history stamp the rows were built from
             self.pending = None    # (action, entries) awaiting confirmation
             self.textures = {}     # decoded thumbnails, keyed by file path
 
-            self.add_css_class("sc-window")
+            # An AdwHeaderBar with no window controls: a panel that closes on
+            # focus loss has no use for a close button, but the bar itself is
+            # what makes this read as a GNOME window instead of a box with a
+            # title glued to the top of it. The count goes in the subtitle,
+            # where every other GNOME app puts that kind of thing.
+            header = Adw.HeaderBar()
+            header.set_show_start_title_buttons(False)
+            header.set_show_end_title_buttons(False)
+            self.title = Adw.WindowTitle(title="Scraps")
+            header.set_title_widget(self.title)
 
-            root = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
-            root.add_css_class("sc-root")
-
-            header = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            brand = Gtk.Image.new_from_icon_name("dev.spark.scraps-symbolic")
-            brand.set_pixel_size(19)
-            brand.add_css_class("sc-brand")
-            header.append(brand)
-            title = Gtk.Label(label="scraps", xalign=0)
-            title.add_css_class("sc-title")
-            header.append(title)
-            self.count = Gtk.Label(xalign=0, hexpand=True)
-            self.count.add_css_class("sc-count")
-            header.append(self.count)
-            self.settings_btn = self.icon_button("emblem-system-symbolic", 16)
-            self.settings_icon = self.settings_btn.get_child()
+            self.settings_btn = Gtk.ToggleButton(icon_name="emblem-system-symbolic")
+            self.settings_btn.set_focus_on_click(False)
+            self.settings_btn.add_css_class("flat")
             self.settings_btn.set_tooltip_text("Settings")
             self.settings_btn.connect(
-                "clicked",
-                lambda *_: self.show_settings(
-                    self.stack.get_visible_child_name() != "settings"))
-            header.append(self.settings_btn)
+                "toggled", lambda b: self.show_settings(b.get_active()))
+            header.pack_end(self.settings_btn)
 
-            self.clear_btn = Gtk.Button(label="Clear all")
+            self.clear_btn = Gtk.Button(icon_name="user-trash-symbolic")
             self.clear_btn.set_focus_on_click(False)
             self.clear_btn.add_css_class("flat")
-            self.clear_btn.set_tooltip_text("Remove everything except pinned items")
+            self.clear_btn.set_tooltip_text("Clear all except pinned")
             self.clear_btn.connect("clicked", lambda *_: self.ask("clear"))
-            header.append(self.clear_btn)
-            root.append(header)
+            header.pack_end(self.clear_btn)
 
             self.stack = Gtk.Stack(vexpand=True)
             self.stack.set_transition_type(Gtk.StackTransitionType.CROSSFADE)
             self.stack.set_transition_duration(110)
-            listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
 
-            # Inline confirmation, so clearing never needs a separate dialog.
+            listing = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=8)
+            listing.set_margin_start(12)
+            listing.set_margin_end(12)
+            listing.set_margin_bottom(12)
+
+            # Confirmation is inline rather than an AdwAlertDialog, and has to
+            # be: libadwaita will not present a dialog into a window with
+            # resizable off, and this panel is a fixed size on purpose. Built
+            # from stock classes all the same, so the card, the warning colour
+            # and the destructive button are the platform's, not ours.
             self.confirm = Gtk.Revealer(transition_type=Gtk.RevealerTransitionType.SLIDE_DOWN)
             bar = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            bar.add_css_class("sc-confirm")
+            bar.add_css_class("card")
+            bar.add_css_class("toolbar")
             self.confirm_label = Gtk.Label(xalign=0, hexpand=True, wrap=True)
+            self.confirm_label.add_css_class("warning")
             bar.append(self.confirm_label)
             cancel = Gtk.Button(label="Cancel")
             cancel.add_css_class("flat")
@@ -475,9 +427,16 @@ def build_app(daemon):
             listing.append(self.search)
 
             self.listbox = Gtk.ListBox(selection_mode=Gtk.SelectionMode.MULTIPLE)
+            # libadwaita draws each row as its own card, in the platform's
+            # radius, border and selection colour, following the user's accent.
+            # This is what the hand-written .sc-card rules used to approximate.
+            self.listbox.add_css_class("boxed-list-separate")
             self.listbox.set_filter_func(self.filter_row)
             self.listbox.set_header_func(self.header_for)
-            self.listbox.set_placeholder(self.make_empty())
+            # Held on the window: a placeholder kept only as the argument here
+            # is collected before the list is ever empty enough to show it.
+            self.empty = self.make_empty()
+            self.listbox.set_placeholder(self.empty)
 
             scroll = Gtk.ScrolledWindow(vexpand=True)
             scroll.set_policy(Gtk.PolicyType.NEVER, Gtk.PolicyType.AUTOMATIC)
@@ -490,14 +449,19 @@ def build_app(daemon):
             hint = Gtk.Label(xalign=0, wrap=True,
                              label="Double-click or Enter pastes · Ctrl+C copies · "
                                    "Ctrl+A all · Ctrl+P pin · Del remove")
-            hint.add_css_class("sc-meta")
+            hint.add_css_class("caption")
+            hint.add_css_class("dim-label")
             listing.append(hint)
 
             self.stack.add_named(listing, "list")
             self.stack.add_named(self.build_settings(), "settings")
-            root.append(self.stack)
 
-            self.set_content(root)
+            # AdwToolbarView gives the header its own background and keeps the
+            # list scrolling under it the way the platform expects.
+            view = Adw.ToolbarView()
+            view.add_top_bar(header)
+            view.set_content(self.stack)
+            self.set_content(view)
 
             keys = Gtk.EventControllerKey()
             keys.set_propagation_phase(Gtk.PropagationPhase.CAPTURE)
@@ -546,7 +510,11 @@ def build_app(daemon):
 
         # -- data ---------------------------------------------------------
         def reload(self):
-            while (row := self.listbox.get_first_child()) is not None:
+            # Only the rows. get_first_child() also hands back the section
+            # headers and the placeholder, and removing the placeholder
+            # unparents it for good, which is why the empty state never
+            # appeared once the list had been reloaded once.
+            while (row := self.listbox.get_row_at_index(0)) is not None:
                 self.listbox.remove(row)
             items = load()
             items.sort(key=lambda it: (not it.get("pinned"), -it.get("ts", 0)))
@@ -566,7 +534,9 @@ def build_app(daemon):
             parts = [f"{loose}/{cfg('max_unpinned')}"]
             if self.pinned:
                 parts.append(f"{self.pinned} pinned")
-            self.count.set_label(" · ".join(parts) if items else "")
+            self.count_text = " · ".join(parts) if items else ""
+            if self.stack.get_visible_child_name() != "settings":
+                self.title.set_subtitle(self.count_text)
             self.clear_btn.set_sensitive(loose > 0)
 
         def header_for(self, row, before):
@@ -582,7 +552,11 @@ def build_app(daemon):
                 row.set_header(None)
                 return
             label = Gtk.Label(label=section, xalign=0)
-            label.add_css_class("sc-section")
+            label.add_css_class("heading")
+            label.add_css_class("dim-label")
+            label.set_margin_top(10)
+            label.set_margin_bottom(4)
+            label.set_margin_start(4)
             row.set_header(label)
 
         def meta_text(self, entry):
@@ -593,7 +567,11 @@ def build_app(daemon):
 
         def refresh_ages(self):
             for row in self.all_rows():
-                row.meta_label.set_label(self.meta_text(row.entry))
+                text = self.meta_text(row.entry)
+                if row.meta_label is not None:
+                    row.meta_label.set_label(text)
+                else:
+                    row.set_subtitle(text)   # AdwActionRow carries its own
 
         def all_rows(self):
             rows, i = [], 0
@@ -611,17 +589,13 @@ def build_app(daemon):
 
         # -- widgets -------------------------------------------------------
         def make_empty(self):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6,
-                          valign=Gtk.Align.CENTER)
-            box.add_css_class("sc-empty")
-            icon = Gtk.Image.new_from_icon_name("edit-paste-symbolic")
-            icon.set_pixel_size(48)
-            box.append(icon)
-            box.append(Gtk.Label(label="Nothing copied yet"))
-            sub = Gtk.Label(label="Copy something and it shows up here")
-            sub.add_css_class("sc-meta")
-            box.append(sub)
-            return box
+            """The platform's own empty state: icon, title, description."""
+            page = Adw.StatusPage(
+                icon_name="edit-paste-symbolic",
+                title="Nothing copied yet",
+                description="Copy something and it shows up here.")
+            page.add_css_class("compact")
+            return page
 
         def texture_for(self, entry):
             """Decode each thumbnail once; rebuilds then cost nothing."""
@@ -637,101 +611,71 @@ def build_app(daemon):
 
         # -- settings ------------------------------------------------------
         def build_settings(self):
-            """Settings live on a page of this window, never in a dialog."""
-            page = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=14)
-            page.add_css_class("sc-settings")
+            """Settings live on a page of this window, never in a dialog.
 
-            top = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
-            heading = Gtk.Label(label="Settings", xalign=0, hexpand=True)
-            heading.add_css_class("sc-title")
-            top.append(heading)
-            reset = self.icon_button("edit-undo-symbolic", 16)
-            reset.set_tooltip_text("Restore defaults")
-            reset.connect("clicked", lambda *_: self.restore_defaults())
-            top.append(reset)
-            page.append(top)
+            AdwPreferencesPage is the settings UI every GNOME app has: the
+            groups, the row heights, the switches and the subtitle wrapping all
+            come from the platform. The hand-built .sc-setting boxes this
+            replaced were an imitation of exactly this.
+            """
+            page = Adw.PreferencesPage()
 
-            behaviour = self.settings_group("Behaviour")
+            behaviour = Adw.PreferencesGroup(title="Behaviour")
             self.sw_paste = self.switch_row(
                 behaviour, "Paste automatically",
                 "Double-click drops the item straight into whatever you were "
                 "typing in. GNOME asks for remote-control permission the first "
-                "time each login — that prompt is the system's, not ours.",
+                "time each login. That prompt is the system's, not ours.",
                 cfg("auto_paste"), lambda v: set_cfg("auto_paste", v))
             self.sw_focus = self.switch_row(
                 behaviour, "Close when it loses focus",
                 "Click away and the panel goes, the way the Windows one does.",
                 cfg("close_on_unfocus"), lambda v: set_cfg("close_on_unfocus", v))
-            page.append(behaviour)
+            page.add(behaviour)
 
-            history = self.settings_group("History")
-            size_row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-            name = Gtk.Label(label="Keep", xalign=0)
-            name.add_css_class("sc-setting-name")
-            text.append(name)
-            sub = Gtk.Label(label="Pinned items are kept on top of this, however many.",
-                            xalign=0, wrap=True)
-            sub.add_css_class("sc-meta")
-            text.append(sub)
-            self.size_value = Gtk.Label(label=str(cfg("max_unpinned")), valign=Gtk.Align.START)
-            self.size_value.add_css_class("sc-setting-name")
-            size_row.append(self.size_value)
-            column = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
-            column.add_css_class("sc-setting")
-            column.append(size_row)
+            history = Adw.PreferencesGroup(title="History")
 
-            self.size_scale = Gtk.Scale.new_with_range(
-                Gtk.Orientation.HORIZONTAL, 0, len(HISTORY_SIZES) - 1, 1)
-            self.size_scale.set_draw_value(False)
-            self.size_scale.set_round_digits(0)
-            for index, count in enumerate(HISTORY_SIZES):
-                self.size_scale.add_mark(index, Gtk.PositionType.BOTTOM, str(count))
-            self.size_scale.set_value(HISTORY_SIZES.index(cfg("max_unpinned")))
-            self.size_scale.connect("value-changed", self.on_size_changed)
-            column.append(self.size_scale)
-            history.append(column)
+            # A fixed set of sizes is a choice, not a continuum, so it is a
+            # combo row rather than a slider with labels drawn under it.
+            # A short subtitle on purpose: the row is 370px wide and the
+            # selected value sits on the right of it.
+            self.size_row = Adw.ComboRow(
+                title="Keep",
+                subtitle="Pinned items don't count",
+                model=Gtk.StringList.new([str(n) for n in HISTORY_SIZES]))
+            self.size_row.set_selected(HISTORY_SIZES.index(cfg("max_unpinned")))
+            self.size_row.connect("notify::selected", self.on_size_changed)
+            history.add(self.size_row)
 
             self.sw_images = self.switch_row(
                 history, "Remember images",
                 "Screenshots and copied images, held as thumbnails. Off means "
                 "text only.",
                 cfg("keep_images"), lambda v: set_cfg("keep_images", v))
-            page.append(history)
+            page.add(history)
 
-            where = Gtk.Label(xalign=0, wrap=True, selectable=True,
-                              label=f"History lives in {DATA}, readable only by you.")
-            where.add_css_class("sc-meta")
-            page.append(where)
+            about = Adw.PreferencesGroup()
+            where = Adw.ActionRow(title="History file", subtitle=str(DATA))
+            where.set_subtitle_selectable(True)
+            where.add_prefix(Gtk.Image.new_from_icon_name("folder-symbolic"))
+            reset = Gtk.Button(label="Restore defaults", valign=Gtk.Align.CENTER)
+            reset.set_tooltip_text("Put every setting back as it shipped")
+            reset.connect("clicked", lambda *_: self.restore_defaults())
+            where.add_suffix(reset)
+            about.add(where)
+            page.add(about)
             return page
 
-        def settings_group(self, title):
-            box = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2)
-            label = Gtk.Label(label=title, xalign=0)
-            label.add_css_class("sc-section")
-            box.append(label)
-            return box
-
-        def switch_row(self, parent, title, subtitle, active, on_change):
-            row = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=10)
-            row.add_css_class("sc-setting")
-            text = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=2, hexpand=True)
-            name = Gtk.Label(label=title, xalign=0)
-            name.add_css_class("sc-setting-name")
-            text.append(name)
-            sub = Gtk.Label(label=subtitle, xalign=0, wrap=True)
-            sub.add_css_class("sc-meta")
-            text.append(sub)
-            row.append(text)
-            switch = Gtk.Switch(active=active, valign=Gtk.Align.CENTER)
-            switch.connect("state-set", lambda _sw, state: (on_change(state), False)[1])
-            row.append(switch)
-            parent.append(row)
-            return switch
+        def switch_row(self, group, title, subtitle, active, on_change):
+            """AdwSwitchRow: the stock row with a switch on the end of it."""
+            row = Adw.SwitchRow(title=title, subtitle=subtitle, active=active)
+            row.connect("notify::active",
+                        lambda r, _p: on_change(r.get_active()))
+            group.add(row)
+            return row
 
         def on_size_changed(self, *_):
-            count = HISTORY_SIZES[int(round(self.size_scale.get_value()))]
-            self.size_value.set_label(str(count))
+            count = HISTORY_SIZES[self.size_row.get_selected()]
             if count == cfg("max_unpinned"):
                 return
             set_cfg("max_unpinned", count)
@@ -744,8 +688,7 @@ def build_app(daemon):
             self.sw_paste.set_active(DEFAULTS["auto_paste"])
             self.sw_focus.set_active(DEFAULTS["close_on_unfocus"])
             self.sw_images.set_active(DEFAULTS["keep_images"])
-            self.size_scale.set_value(HISTORY_SIZES.index(DEFAULTS["max_unpinned"]))
-            self.size_value.set_label(str(DEFAULTS["max_unpinned"]))
+            self.size_row.set_selected(HISTORY_SIZES.index(DEFAULTS["max_unpinned"]))
             mutate(prune)
             self.sig = None
 
@@ -753,9 +696,10 @@ def build_app(daemon):
             self.stack.set_visible_child_name("settings" if on else "list")
             self.search.set_key_capture_widget(None if on else self)
             self.clear_btn.set_visible(not on)
-            self.count.set_visible(not on)
-            self.settings_icon.set_from_icon_name(
-                "go-previous-symbolic" if on else "emblem-system-symbolic")
+            self.title.set_title("Settings" if on else "Scraps")
+            self.title.set_subtitle("" if on else self.count_text)
+            if self.settings_btn.get_active() != on:
+                self.settings_btn.set_active(on)   # keep Esc and the button agreed
             self.settings_btn.set_tooltip_text("Back" if on else "Settings")
             if not on and self.sig is None:
                 self.reload()
@@ -770,51 +714,26 @@ def build_app(daemon):
             return button
 
         def make_row(self, entry):
-            row = Gtk.ListBoxRow()
-            row.entry = entry
-            # Single click only selects, so double click can mean "use this".
-            row.set_activatable(False)
-            click = Gtk.GestureClick()
-            click.connect("pressed", self.on_row_click, row)
-            row.add_controller(click)
+            """One clipboard item.
 
-            card = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=8)
-            card.add_css_class("sc-card")
+            A text item is an AdwActionRow, which is the row every GNOME app
+            uses: title, subtitle, buttons on the end, all spaced and sized by
+            the platform. An image needs a preview too tall for that, so it
+            gets a plain row; with boxed-list-separate on the list both are
+            drawn as the same card either way.
+            """
             pinned = entry.get("pinned")
-            if pinned:
-                card.add_css_class("sc-is-pinned")
-
-            body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=4, hexpand=True)
-            if entry.get("kind") == "image":
-                pic = Gtk.Picture.new_for_paintable(self.texture_for(entry))
-                pic.set_content_fit(Gtk.ContentFit.COVER)
-                pic.set_size_request(-1, 110)
-                pic.add_css_class("sc-thumb")
-                body.append(pic)
-            else:
-                text = entry.get("text", "")
-                label = Gtk.Label(label=text.strip(), xalign=0)
-                label.set_wrap(True)
-                label.set_wrap_mode(2)   # PANGO_WRAP_WORD_CHAR
-                label.set_ellipsize(3)   # PANGO_ELLIPSIZE_END
-                label.set_lines(3)
-                body.append(label)
-
-            meta_label = Gtk.Label(label=self.meta_text(entry), xalign=0)
-            meta_label.add_css_class("sc-meta")
-            body.append(meta_label)
-            row.meta_label = meta_label
-            card.append(body)
 
             actions = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=2,
-                              valign=Gtk.Align.START)
+                              valign=Gtk.Align.CENTER)
             actions.add_css_class("sc-actions")
             if pinned:
-                actions.add_css_class("sc-has-pin")  # stays visible, not just on hover
+                actions.add_css_class("sc-has-pin")  # state, so always visible
 
             pin = self.icon_button("dev.spark.scraps-pin-symbolic", 18)
             if pinned:
-                pin.add_css_class("sc-pin-on")
+                # The platform's own accent, whatever the user has it set to.
+                pin.add_css_class("accent")
             pin.set_tooltip_text("Unpin" if pinned else "Pin (kept when you clear)")
             pin.connect("clicked", lambda *_: self.toggle_pin([entry]))
             actions.append(pin)
@@ -824,8 +743,50 @@ def build_app(daemon):
             delete.connect("clicked", lambda *_: self.ask("delete", [entry]))
             actions.append(delete)
 
-            card.append(actions)
-            row.set_child(card)
+            if entry.get("kind") == "image":
+                row = Gtk.ListBoxRow()
+                body = Gtk.Box(orientation=Gtk.Orientation.VERTICAL, spacing=6)
+                body.set_margin_top(10)
+                body.set_margin_bottom(10)
+                body.set_margin_start(12)
+                body.set_margin_end(12)
+
+                pic = Gtk.Picture.new_for_paintable(self.texture_for(entry))
+                pic.set_content_fit(Gtk.ContentFit.COVER)
+                pic.set_size_request(-1, 110)
+                pic.add_css_class("sc-thumb")
+                body.append(pic)
+
+                foot = Gtk.Box(orientation=Gtk.Orientation.HORIZONTAL, spacing=6)
+                meta_label = Gtk.Label(label=self.meta_text(entry), xalign=0,
+                                       hexpand=True)
+                meta_label.add_css_class("caption")
+                meta_label.add_css_class("dim-label")
+                foot.append(meta_label)
+                foot.append(actions)
+                body.append(foot)
+                row.set_child(body)
+            else:
+                row = Adw.ActionRow()
+                # Clipboard text is not markup, and a copied ampersand must not
+                # take the row's title down with it. use-markup has to be off
+                # before the title goes in: set in the constructor, GObject is
+                # free to apply the two properties in either order.
+                row.set_use_markup(False)
+                row.set_title(entry.get("text", "").strip())
+                row.set_subtitle(self.meta_text(entry))
+                row.set_title_lines(3)
+                row.set_subtitle_lines(1)
+                row.add_suffix(actions)
+                meta_label = None
+
+            row.entry = entry
+            row.meta_label = meta_label
+            # Single click only selects, so double click can mean "use this".
+            row.set_activatable(False)
+            click = Gtk.GestureClick()
+            click.connect("pressed", self.on_row_click, row)
+            row.add_controller(click)
             return row
 
         # -- actions -------------------------------------------------------

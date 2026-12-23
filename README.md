@@ -40,7 +40,7 @@ Needs `python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 wl-clipboard`:
 sudo apt install python3-gi gir1.2-gtk-4.0 gir1.2-adw-1 wl-clipboard
 ```
 
-Prefer <kbd>Super</kbd>+<kbd>S</kbd> for screenshots too? `SCRAPS_BIND_SCREENSHOT=1 ./install.sh` —
+Prefer <kbd>Super</kbd>+<kbd>S</kbd> for screenshots too? `SCRAPS_BIND_SCREENSHOT=1 ./install.sh`,
 and they land in your history.
 
 ## 🚀 Quick Start
@@ -63,24 +63,24 @@ Ctrl-click and Shift-click take several at once.
 
 ## ✨ Features
 
-- **Pins survive "Clear all"** and never age out
+- Pins survive "Clear all" and never age out
 - Text and images, images as thumbnails
 - Search, or just start typing
-- Opens in about **20ms**
-- Settings on a page of the same window — never a second one
+- Opens in about 20ms
+- Settings on a page of the same window, never a second one
 - Skips anything a password manager marks as secret
 - No extension, no tray icon, no logout
 - History is yours alone: `~/.local/share/scraps`, mode `700`
 
 ### ⚙️ Settings
 
-The gear opens them in place; the arrow restores every default.
+The gear opens them in place. The bottom row puts every default back.
 
 | Setting | Default | What it does |
 | --- | --- | --- |
 | Paste automatically | on | Drops the entry straight into the focused field. Off means copy only. |
 | Close when it loses focus | on | Click away and it goes. Off keeps it open. |
-| Keep | 20 | Unpinned entries held — 5, 10, 20, 30 or 50. Pins sit on top of this. |
+| Keep | 20 | Unpinned entries held: 5, 10, 20, 30 or 50. Pins sit on top of this. |
 | Remember images | on | Screenshots and copied images. Off is text only. |
 
 Stored in `~/.config/scraps/config.json`.
@@ -99,40 +99,40 @@ Background clipboard reads are deliberately blocked on Wayland. The usual
 answer is a GNOME Shell extension, except new ones cannot load without logging
 out (`ReloadExtension` errors out since GNOME 48).
 
-**The loophole:** Mutter mirrors the clipboard onto Xwayland, where a
-background client *can* read it without focus **and** gets change events. So the
+Mutter mirrors the clipboard onto Xwayland, where a
+background client can read it without focus and gets change events, so the
 watcher opens the X11 display and listens to `Gdk.Clipboard::changed`. No
 polling, no extension, no logout.
 
 <details>
 <summary><b>Why it opens in 20ms</b></summary>
 
-Starting Python and importing GTK costs about a second — far too long for a
+Starting Python and importing GTK costs about a second, far too long for a
 keypress. The watcher and the panel share one resident process that builds the
 window up front. Three costs, each measured rather than guessed:
 
 | Cost | Fix |
 | --- | --- |
 | ~1s of Python and GTK imports per keypress | Keep one resident process |
-| ~40ms of D-Bus connect and auth per `gdbus` call | Toggle with `SIGUSR1`, which a shell raises as a builtin — the trigger is now ~6ms |
+| ~40ms of D-Bus connect and auth per `gdbus` call | Toggle with `SIGUSR1`, which a shell raises as a builtin, so the trigger is now ~6ms |
 | ~40ms rebuilding every row on each open | Skip the rebuild unless the history changed; cache decoded thumbnails |
 
-If the daemon is not running, `scraps-show` falls back to a standalone panel —
-slow to appear, still works.
+If the daemon is not running, `scraps-show` falls back to a standalone panel.
+Slow to appear, still works.
 </details>
 
 <details>
 <summary><b>Pasting, and GNOME's one-time prompt</b></summary>
 
 Pasting taps <kbd>Ctrl</kbd>+<kbd>V</kbd> through XTEST, which Mutter forwards
-from Xwayland into the compositor, so it reaches Wayland windows too — no
+from Xwayland into the compositor, so it reaches Wayland windows too. No
 `ydotool`, no `/dev/uinput` grant.
 
 GNOME starts Xwayland with `-enable-ei-portal`, so the first paste of a login
 session raises a Remote Desktop prompt. Allow it once and it holds for that
 session. That window belongs to the system and no application can draw, embed
-or restyle it — if one could, any app could forge it. What Scraps can do is let
-you switch pasting off in **Settings → Paste automatically**, which stops the
+or restyle it. If one could, any app could forge it. What Scraps can do is let
+you switch pasting off in Settings, under Paste automatically, which stops the
 prompt appearing at all.
 
 For a scripted install, `Environment=SCRAPS_NO_PASTE=1` on the service forces
