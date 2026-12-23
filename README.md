@@ -67,6 +67,8 @@ Ctrl-click and Shift-click take several at once.
 - Text and images, images as thumbnails
 - Search, or just start typing
 - Opens in about 20ms
+- Built from libadwaita, so it wears your GNOME theme and your accent
+  colour rather than a palette of its own
 - Settings on a page of the same window, never a second one
 - Skips anything a password manager marks as secret
 - No extension, no tray icon, no logout
