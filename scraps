@@ -43,6 +43,8 @@ MAX_IMAGE_BYTES = 12 * 1024 * 1024
 APP_ID = "dev.spark.scraps"
 SC_HOVER_MS = 160        # row-button hover animation
 SC_PIN_GROWTH = 1.35     # how far the pin grows under the pointer
+SC_MOVE_MS = 240         # a row arriving in its new section
+SC_MOVE_PX = 18          # how far it slides in from
 # Long enough for the panel to unmap and the previous window to take focus.
 PASTE_DELAY_MS = 130
 KEYSYM_CONTROL_L = 0xFFE3
@@ -918,6 +920,36 @@ def build_app(daemon):
             mutate(apply)
             self.reload()
             self.select_ids(ids)
+            # The history and the rows are already right. What is left is
+            # telling the eye that the item it was looking at is the one that
+            # has just turned up somewhere else.
+            for row in self.all_rows():
+                if row.entry.get("id") in ids:
+                    self.settle_row(row)
+
+        def settle_row(self, row):
+            """A row that changed section arrives, rather than just appearing.
+
+            Pinning moves an item to a different part of the list, and with
+            nothing to carry the eye across it simply blinks into its new
+            place. GtkListBox will not animate a reorder, and GTK4's CSS
+            transform does not reach a widget's contents, so the arrival is an
+            opacity and a left margin eased by AdwTimedAnimation, which bows
+            out by itself when the user has animations turned off.
+            """
+            def draw(t):
+                row.set_opacity(t)
+                row.set_margin_start(round(SC_MOVE_PX * (1 - t)))
+
+            draw(0.0)   # before the first frame, or it flashes in at full strength
+            anim = Adw.TimedAnimation.new(
+                row, 0, 1, SC_MOVE_MS, Adw.CallbackAnimationTarget.new(draw))
+            anim.set_easing(Adw.Easing.EASE_OUT_CUBIC)
+            # However the animation ends, skipped or run, the row is left
+            # whole. A bubble stranded at zero opacity would look deleted.
+            anim.connect("done", lambda *_: draw(1.0))
+            row.arrival = anim      # has to outlive this call
+            anim.play()
 
         def remove_entries(self, entries):
             ids = {e["id"] for e in entries}
